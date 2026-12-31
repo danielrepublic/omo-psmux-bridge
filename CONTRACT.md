@@ -13,13 +13,13 @@ Every clause below is one of exactly two things:
    psmux. The quoted text is a literal substring of the cited line. Citations are
    re-resolved **mechanically**, by `bun run contract:verify`, which reads every
    citation in this file, resolves it against the two pinned trees named in
-   section 0, and fails on the first mismatch. It is not a suggestion and it is
-   not advisory: it runs in CI on every push and a red build means a citation
-   here is wrong.
+   section 0, and fails if a pin cannot be confirmed or a citation does not
+   resolve. It runs in CI on every push.
 
    The verifier is `scripts/contract/verify-citations.ts`, the pins it reads are
-   `scripts/contract/pins.json`, and the trees it needs are materialised by
-   `bun run contract:fetch`. **Added 2026-10-07.** Until then this paragraph
+   `scripts/contract/pins.json`. The checker reads the OmO bundle from the
+   package cache; `bun run contract:fetch` materialises the psmux checkout.
+   **Added 2026-10-07.** Until then this paragraph
    said citations were re-resolved by hand and that "there is no checker script
    in this repository — no `scripts/` entry, no npm script, no CI step", so a
    citation was "exactly as trustworthy as the last person who ran `sed`". That
@@ -61,7 +61,7 @@ an aspiration as a fact.
 ## How to re-verify every citation
 
 ```bash
-bun run contract:fetch    # materialise both pinned trees
+bun run contract:fetch    # materialise or confirm the pinned psmux checkout
 bun run contract:verify   # check every citation in this file; non-zero on drift
 ```
 
@@ -86,7 +86,7 @@ checker when you are chasing a single line:
 
 ```bash
 sed -n 'NNNNp' \
-  $HOME/.cache/opencode/packages/oh-my-openagent@latest/node_modules/oh-my-openagent/dist/index.js
+  "$HOME/.cache/opencode/packages/oh-my-openagent@latest/node_modules/oh-my-opencode/dist/index.js"
 ```
 
 If the pinned tree is not on disk, `contract:verify` reports `PIN_TREE_MISSING`
@@ -102,7 +102,7 @@ The same `sed -n` against the wrong tree returns a confident, wrong line number,
 which is worse than no answer at all.
 
 The file is referred to as `index.js` throughout, but its real path is
-`dist/index.js` inside the package.
+`dist/index.js` inside the canonical `oh-my-opencode` package.
 
 ---
 
@@ -110,25 +110,26 @@ The file is referred to as `index.js` throughout, but its real path is
 
 ### 0.1 OmO
 
-**Which tree to read:** always `@latest`, because that is where OmO actually
-lives and where it keeps living.
+**Which tree to read on Linux:** the canonical runtime under OpenCode's
+`oh-my-openagent@latest` cache entry:
 
 ```
-$HOME/.cache/opencode/packages/oh-my-openagent@latest/node_modules/oh-my-openagent/dist/index.js
+$HOME/.cache/opencode/packages/oh-my-openagent@latest/node_modules/oh-my-opencode/dist/index.js
 ```
 
-**Which version this document was last verified against:** **5.1.79**, read from
-that package's own `package.json`. This number is a *record of a past
-verification*, not an install instruction, and the two must not be confused —
-that confusion is what made the pin unusable before.
+**Which version this document was last verified against:** **5.1.207**, read from
+the canonical package's own `package.json`. On npm, `oh-my-openagent@5.1.207`
+is an alias wrapper: its entry point re-exports `oh-my-opencode`, and its
+manifest depends on that exact `5.1.207` version. `@latest` is the name of the
+local cache entry, not the version the checker accepts.
 
 `scripts/contract/pins.json` carries both halves as `omo.bundleGlob` and
 `omo.verifiedAgainst`, and the checker compares them on every run:
 
 | installed in `@latest` | `omo.verifiedAgainst` | result |
 |---|---|---|
-| 5.1.43 | 5.1.43 | clean |
-| 5.1.44 | 5.1.43 | `PIN_DRIFT`, naming both |
+| 5.1.207 | 5.1.207 | version matches; citations still checked |
+| a different version | 5.1.207 | `PIN_DRIFT`, naming both |
 
 **A `PIN_DRIFT` on the OmO side is routine, not an incident.** OmO ships with the
 agent and moves to a new version often, so `@latest` will outrun this document
@@ -137,11 +138,10 @@ citations against the new bundle, then bump `omo.verifiedAgainst`.* Suppressing
 it would be worse than useless — it would turn "the document is stale" into
 silence, which is the exact failure this whole mechanism exists to prevent.
 
-CI is the deliberate exception. `.github/workflows/contract.yml` installs the
-exact `omo.verifiedAgainst` version from npm rather than `@latest`, so a CI run
-does not depend on which OmO shipped that morning and a green build means the
-same thing today as it did last week. Reproducibility on the machine that
-asserts, freshness on the machine that reads.
+CI uses the same path but extracts the npm tarball for
+`oh-my-opencode@<omo.verifiedAgainst>` there, not the wrapper or a floating npm
+tag. A CI run therefore reads the exact pinned runtime even when the locally
+installed `@latest` entry has moved on.
 
 **Third discrepancy, recorded 2026-10-07.** The pin above was `5.1.18`; the tree
 for `5.1.18` no longer exists on this host. The second recorded discrepancy
@@ -495,6 +495,69 @@ The previously installed doctor, frozen at `5.1.64`, failed only its version
 check (check 5, exit `50`). The comparison above verifies the bundle source;
 it does not establish full interactive pane parity on Windows.
 
+**Twelfth discrepancy: `5.1.79` → `5.1.203`.** The exact npm tarballs were
+compared in function scope. The `oh-my-opencode@5.1.203` runtime bundle has
+SHA-256 `554312e800de4a67c0ed10ca96a6746f9c5fa5bffcd78e73e434223a9721d7cc`
+and is byte-identical to the bundle at the Linux cache path above. All **195**
+citations resolve: **85** OmO and the unchanged **110** psmux v3.4.0 citations.
+The active OmO bare references were checked separately. The pane-command,
+layout, path resolver and attach-sweep anchors move by +1299, the team-layout
+anchors by +2988, the schemas by +46550 and `resolveServerUrl` by +48130. The
+four schema quotes follow zod alias renumbering (`z49`→`z51`, `z53`→`z55`);
+one redundant PATH citation was replaced with the health-response condition.
+
+**No native psmux argv change in the compared source.** Both `/bin/sh`
+templates and the one-use auth prefix are byte-identical, as are the five
+payload call sites (six argv forms), the teardown and layout commands, the
+team split/attach/resize sequence, and the stale attach-pane sweep. The schema
+defaults, native `tmux -V` lookup and port-0 fallback are unchanged. Two
+selection rules did change: user-config discovery can choose `OMO_HOME` or
+an explicit agent directory (§4.1), and a `TMUX` value containing `cmux-omo`
+now selects the existing cmux-compatible branches (§4.2). These source checks
+do not establish Windows launch, pane, or layout parity.
+
+**Thirteenth discrepancy: `5.1.203` → `5.1.206`.** The exact npm tarballs
+were compared in function scope. The `oh-my-opencode@5.1.206` runtime bundle
+has SHA-256 `c6236479c1f00524a275b00202f6ecec0f3240585815a2fb76d95aa4b3aa2da0`
+and is wrapped by `oh-my-openagent@5.1.206`, whose manifest depends on that exact
+runtime version. All **195** citations resolve: **85** OmO and the unchanged
+**110** psmux v3.4.0 citations. The active OmO bare references were checked
+separately. The bundle grew from 257,069 to 257,180 lines (+111); references in
+the schema and config-discovery region shift by +5, and those at the plugin
+gate, layout application and team/session manager shift by +71. The `z51` and
+`z55` schema aliases, quoted defaults and health/port-fallback bodies are
+unchanged. The substantive additions are pinned SHA-256 verification for
+downloaded comment-checker and ripgrep archives, stricter overlap checks for
+non-replace edit insertions and tighter single-line merge expansion, a
+`max`-suffix option for fallback model parsing, and the Gemini 4 Neon prompt
+preset plus the senpi `2026.12.30` prompt/model-catalog chunks; the remaining
+diff is bundler alias renumbering.
+
+**No native psmux argv change in the compared source.** Both `/bin/sh`
+templates and the one-use auth prefix are byte-identical, as are the five
+payload call sites (six argv forms), the teardown and layout commands, the
+team split/attach/resize sequence, and the stale attach-pane sweep. The
+`properties.tmux` schema object, schema defaults, native `tmux -V` lookup,
+health predicate and port-0 fallback are unchanged. These source checks do not
+establish Windows launch, pane, or layout parity.
+
+**Fourteenth discrepancy: `5.1.206` → `5.1.207`.** The canonical
+`oh-my-opencode@5.1.207` bundle is 9,298,534 bytes and 257,252 source lines,
+with SHA-256 `ebd375d97fe70de4cfd091f5a6687d23b255c68696cb4ce209677a578ebd7e94`.
+Compared with 5.1.206, the new team worktree helper shifts team-layout references
+by +81. Subsequent edits reduce the offset to +76 for config discovery, schemas
+and `resolveServerUrl`; later cleanup changes leave a net increase of 73 source
+lines. All **195** citations resolve (**85** OmO and **110** psmux); the bare OmO
+references were compared separately.
+
+Team teardown now uses more selective worktree cleanup and reports kept paths.
+The shipped `tmux` and `team_mode` JSON schema objects and runtime Zod defaults
+are unchanged. The native pane, auth, layout and team tmux command forms are
+byte-identical in the compared source, as are native `tmux -V` lookup, the
+health predicate (2xx, 401 or 403) and the port-0 fallback. No runtime shim
+change is needed for this delta. This comparison does not cover the full gap
+from 5.1.79 or establish Windows runtime parity.
+
 ### 0.2 psmux
 
 All **current** psmux citations are from **tag v3.4.0**, commit
@@ -548,10 +611,10 @@ OmO does not ask what shell the platform has. It hardcodes POSIX `sh`, as a
 module-level constant with no environment override, no platform branch, and no
 configuration key:
 
-- `index.js:8414` → `var TMUX_COMMAND_SHELL = "/bin/sh", PLACEHOLDER_DESCRIPTION_LIMIT = 2000, PANE_TITLE_DESCRIPTION_LIMIT = 20;`
+- `index.js:9713` → `var TMUX_COMMAND_SHELL = "/bin/sh", PLACEHOLDER_DESCRIPTION_LIMIT = 2000, PANE_TITLE_DESCRIPTION_LIMIT = 20;`
 
-This is the single most important clause in the document. Every payload OmO
-emits begins with `/bin/sh -c "`, which does not exist on a stock Windows
+This is the single most important clause in the document. Every subagent
+payload begins with `/bin/sh -c "`, which does not exist on a stock Windows
 machine. That is the entire reason a bridge exists.
 
 ### 1.1 The quoting helper
@@ -560,19 +623,20 @@ Values interpolated into the nested command are wrapped in single quotes and the
 escaped. The escaping order is: single-quote replacement first, then a blanket
 backslash doubling, then `$`, then backtick, then double-quote:
 
-- `index.js:8386` → `function shellQuoteForNestedCommand(value) {`
-- `index.js:8387` → `value.replaceAll("'`
+- `index.js:9685` → `function shellQuoteForNestedCommand(value) {`
+- `index.js:9686` → `value.replaceAll("'`
 
 ### 1.2 The two payload templates
 
-There are exactly **two** command strings OmO ever builds, and both hardcode the
-shell from section 1.
+There are exactly **two** subagent payload templates, and both hardcode the
+shell from section 1. The renderings below show the unauthenticated forms;
+section 2.2 gives the optional prefix.
 
 **Template A: the attach payload.** Used when a pane becomes a real, focusable
 subagent session.
 
-- `index.js:8389` → `function buildTmuxAttachCommand(serverUrl, sessionId, directory = process.cwd()) {`
-- `index.js:8394` → `opencode attach ${escapedUrl} --session ${escapedSessionId} --dir ${escapedDirectory}`
+- `index.js:9688` → `function buildTmuxAttachCommand(serverUrl, sessionId, directory = process.cwd()) {`
+- `index.js:9693` → `opencode attach ${escapedUrl} --session ${escapedSessionId} --dir ${escapedDirectory}`
 
 Rendered shape, with `Q` standing for whatever `shellQuoteForNestedCommand`
 produced:
@@ -584,13 +648,13 @@ produced:
 **Template B: the placeholder payload.** Used for the pane's brief pre-attach
 life, so the pane is titled and survivable rather than dead on arrival.
 
-- `index.js:8406` → `function buildTmuxPlaceholderCommand(description) {`
-- `index.js:8409` → `const banner = shellQuoteForNestedCommand(\`OMO subagent pane ready: ${shown}\`);`
-- `index.js:8412` → `while :; do sleep 86400; done`
+- `index.js:9705` → `function buildTmuxPlaceholderCommand(description) {`
+- `index.js:9708` → `const banner = shellQuoteForNestedCommand(\`OMO subagent pane ready: ${shown}\`);`
+- `index.js:9711` → `while :; do sleep 86400; done`
 
-The description is first NUL-stripped (`index.js:8396`, bare) and truncated to
+The description is first NUL-stripped (`index.js:9695-9697`, bare) and truncated to
 2000 characters with an ellipsis (`PLACEHOLDER_DESCRIPTION_LIMIT`,
-`index.js:8414`), then quoted with the same `Q` helper as Template A — not with
+`index.js:9713`), then quoted with the same `Q` helper as Template A — not with
 a separate double-quote escaper. The old `shellEscapeForDoubleQuotedCommand`
 helper is gone from the bundle: a search for the name returns zero occurrences.
 Both the banner and the hint (`"Focus this pane to attach."`) are
@@ -616,17 +680,17 @@ loop exists in the template.
 OmO passes server credentials to the pane as `-e NAME=VALUE` argv pairs, built by
 one function:
 
-- `index.js:8268` → `function buildPaneAuthEnvironmentArgs() {`
-- `index.js:8269` → `const password = process.env.OPENCODE_SERVER_PASSWORD;`
-- `index.js:8271` → `return [];`
-- `index.js:8281` → `const args = ["-e", \`OPENCODE_SERVER_PASSWORD_FILE=${file}\`];`
-- `index.js:8284` → `args.push("-e", \`OPENCODE_SERVER_USERNAME=${username}\`);`
-- `index.js:8285` → `return args;`
+- `index.js:9567` → `function buildPaneAuthEnvironmentArgs() {`
+- `index.js:9568` → `const password = process.env.OPENCODE_SERVER_PASSWORD;`
+- `index.js:9570` → `return [];`
+- `index.js:9580` → `const args = ["-e", \`OPENCODE_SERVER_PASSWORD_FILE=${file}\`];`
+- `index.js:9583` → `args.push("-e", \`OPENCODE_SERVER_USERNAME=${username}\`);`
+- `index.js:9584` → `return args;`
 
 ### 2.1 The empty-`-e` case is the normal case
 
 `OPENCODE_SERVER_PASSWORD` is unset in the ordinary case, so
-`buildPaneAuthEnvironmentArgs()` returns an **empty array** (`index.js:8271`)
+`buildPaneAuthEnvironmentArgs()` returns an **empty array** (`index.js:9570`)
 and the `-e` pairs simply do not appear in argv. The consequence for the
 translator is precise and load-bearing: **`-e` must be a genuinely optional
 element of the grammar, with a real zero-occurrence path.** A parser that
@@ -636,21 +700,23 @@ about the common case rather than an edge case.
 INFERRED: because the empty case is the default, any bridge logic that
 special-cases "the credential args" must be written against the empty array
 first and treat the populated case as the exception. This follows directly from
-`index.js:8271` returning `[]` whenever the password is falsy.
+`index.js:9570` returning `[]` whenever the password is falsy.
 
 ### 2.2 Credential in argv, recorded, not fixed
 
 **Corrected 2026-10-29: the password value itself no longer travels in
-argv.** At `5.1.51` the cited function writes the password to a one-use file
-(mode `0600`, created exclusive) and places only the file path into argv; each
-payload body sources and deletes that file through the `withPaneAuth` prefix
-before the real command runs. The secret is therefore visible to process
-listing only as a path, and only until the first payload consumes it. The
-username, when set, is still placed into argv verbatim, so the two
-consequences below stand with the redaction target widened from the password
-value to the file path and the username:
+argv.** Since `5.1.51` the cited function requests a one-use file (mode
+`0600`, exclusive create; `index.js:9576-9580`) and places the file path, not
+the password, in argv. When the password is set, `withPaneAuth`
+(`index.js:9586-9590`) prepends `. "$OPENCODE_SERVER_PASSWORD_FILE" && rm -f --
+"$OPENCODE_SERVER_PASSWORD_FILE" && ` so the shell sources and removes the
+file before the real command runs. The two `/bin/sh` templates escape this
+prefix for the nested shell (`index.js:9692`, `index.js:9710`); team
+`send-keys` uses it raw (`index.js:24842-24844`). The username, when defined,
+is still passed in argv verbatim. The redaction targets are therefore the
+file path and username:
 
-- `index.js:8281` → `OPENCODE_SERVER_PASSWORD_FILE=${file}`
+- `index.js:9580` → `OPENCODE_SERVER_PASSWORD_FILE=${file}`
 
 This is recorded as a non-blocking security note and explicitly **not** in
 scope to fix, because the only fix would be patching OmO. Two consequences
@@ -668,24 +734,27 @@ separate process that would otherwise print it verbatim.
 
 ---
 
-## 3. The five payload-carrying verbs, and their exact argv
+## 3. The five payload call sites, and their exact argv
 
 A verb "carries a payload" when OmO appends one of the two templates from
-section 1 as a positional operand. There are **five** such argv shapes, across
-five call sites. A sixth site is a sixth shape of one of them.
+section 1 as a positional operand. There are **five** call sites using four
+verb names, and **six** argv forms if the two `respawn-pane` templates and both
+arms of `spawnTmuxSession` are counted separately.
 
-Every one is followed by a `select-pane` title call.
+Isolation defaults to `inline` (`index.js:146901`). For an isolated container,
+the manager chooses `new-session`/targeted `new-window` for `session` or the
+named `new-window` for `window` (`index.js:219676-219681`, `index.js:219716-219718`).
 
 ### 3.1 `split-window` (the `isolation: "inline"` path)
 
-- `index.js:8473` → `deps.isCmuxCompatEnvironment() ? buildTmuxAttachCommand`
-- `index.js:8474` → `const args = [`
-- `index.js:8475` → `"split-window",`
-- `index.js:8476` → `splitDirection,`
-- `index.js:8481` → `...targetPaneId ? ["-t", targetPaneId] : [],`
-- `index.js:8482` → `...authEnvArgs,`
-- `index.js:8483` → `initialCmd`
-- `index.js:8485` → `const result = await runTmuxCommand(tmux, args);`
+- `index.js:9772` → `deps.isCmuxCompatEnvironment() ? buildTmuxAttachCommand`
+- `index.js:9773` → `const args = [`
+- `index.js:9774` → `"split-window",`
+- `index.js:9775` → `splitDirection,`
+- `index.js:9780` → `...targetPaneId ? ["-t", targetPaneId] : [],`
+- `index.js:9781` → `...authEnvArgs,`
+- `index.js:9782` → `initialCmd`
+- `index.js:9784` → `const result = await runTmuxCommand(tmux, args);`
 
 Exact argv, in order:
 
@@ -707,8 +776,8 @@ only that it occupies the second position and is a bare flag.
 
 ### 3.2 `respawn-pane` with the placeholder (`replaceTmuxPane`)
 
-- `index.js:8572` → `const placeholderCmd = buildTmuxPlaceholderCommand(description);`
-- `index.js:8573` → `["respawn-pane", "-k", ...authEnvArgs, "-t", paneId, placeholderCmd]`
+- `index.js:9871` → `const placeholderCmd = buildTmuxPlaceholderCommand(description);`
+- `index.js:9872` → `["respawn-pane", "-k", ...authEnvArgs, "-t", paneId, placeholderCmd]`
 
 Exact argv, in order:
 
@@ -721,16 +790,15 @@ respawn-pane
   <payload>                     # placeholder template
 ```
 
-This is the single-line form. Note there is **no `--`** before the payload. That
-absence is the whole of defect 1 in section 7.
+There is **no `--`** before the payload; this was the trigger for the v3.3.8
+defect in section 7.1.
 
 ### 3.3 `respawn-pane` with the attach command (`activateTmuxPane`)
 
-Same verb and same shape, but carrying Template A instead of Template B (5.1.79
-emits the whole call on one line; the argv is unchanged):
+Same verb and same shape, but carrying Template A instead of Template B:
 
-- `index.js:8619` → `const opencodeCmd = buildTmuxAttachCommand(serverUrl, sessionId, directory);`
-- `index.js:8620` → `["respawn-pane", "-k", ...authEnvArgs, "-t", paneId, opencodeCmd]`
+- `index.js:9918` → `const opencodeCmd = buildTmuxAttachCommand(serverUrl, sessionId, directory);`
+- `index.js:9919` → `["respawn-pane", "-k", ...authEnvArgs, "-t", paneId, opencodeCmd]`
 
 Exact argv, in order:
 
@@ -745,13 +813,13 @@ respawn-pane
 
 ### 3.4 `new-window` (`spawnTmuxWindow`)
 
-- `index.js:8687` → `const args = [`
-- `index.js:8688` → `"new-window",`
-- `index.js:8689` → `"-d",`
-- `index.js:8691` → `ISOLATED_WINDOW_NAME,`
-- `index.js:8694` → `"#{pane_id}",`
-- `index.js:8696` → `placeholderCmd`
-- `index.js:8717` → `var ISOLATED_WINDOW_NAME = "omo-agents";`
+- `index.js:9986` → `const args = [`
+- `index.js:9987` → `"new-window",`
+- `index.js:9988` → `"-d",`
+- `index.js:9990` → `ISOLATED_WINDOW_NAME,`
+- `index.js:9993` → `"#{pane_id}",`
+- `index.js:9995` → `placeholderCmd`
+- `index.js:10016` → `var ISOLATED_WINDOW_NAME = "omo-agents";`
 
 Exact argv, in order:
 
@@ -767,21 +835,18 @@ new-window
   <payload>                     # placeholder template
 ```
 
-The window name is the literal `omo-agents`, from `index.js:8717`. There is no
+The window name is the literal `omo-agents`, from `index.js:10016`. There is no
 `-t` on this shape.
 
 ### 3.5 `new-session`, and its already-exists variant (`spawnTmuxSession`)
 
 This is one call site producing **two** argv shapes, chosen by a runtime branch:
 
-- `index.js:8797` → `const args = sessionAlreadyExists ? ["new-window", "-t", isolatedSessionName, "-P", "-F", "#{pane_id}", ...authEnvArgs, placeholderCmd] : [`
-- `index.js:8798` → `"new-session",`
-- `index.js:8799` → `"-d",`
-- `index.js:8802` → `...sizeArgs,`
-- `index.js:8807` → `placeholderCmd`
-
-The already-exists arm is emitted on one line in 5.1.79; both arms carry the
-same argv as the blocks below.
+- `index.js:10096` → `const args = sessionAlreadyExists ? ["new-window", "-t", isolatedSessionName, "-P", "-F", "#{pane_id}", ...authEnvArgs, placeholderCmd] : [`
+- `index.js:10097` → `"new-session",`
+- `index.js:10098` → `"-d",`
+- `index.js:10101` → `...sizeArgs,`
+- `index.js:10106` → `placeholderCmd`
 
 When the session does **not** exist:
 
@@ -811,18 +876,21 @@ new-window
   <payload>                     # placeholder template
 ```
 
-INFERRED: `sizeArgs` is empty when the source pane's dimensions cannot be
-read, so the `-x`/`-y` pair is conditional rather than always present. The
-translator must tolerate its absence; it must not require it.
+INFERRED: `sizeArgs` is empty when no source pane is given or its dimensions
+cannot be read (`index.js:10087-10093`), so the translator must tolerate the
+absence of the `-x`/`-y` pair. The session name is `omo-agents-<pid>` with an
+optional `-<managerId>` suffix (`index.js:10037-10039`, `index.js:10131`).
 
-### 3.6 The trailing title call, on every one of the five
+### 3.6 The trailing title call after creation or placeholder replacement
 
-Every payload verb is immediately followed by a title call:
+On success, `spawnTmuxPane`, `replaceTmuxPane`, `spawnTmuxWindow`, and
+`spawnTmuxSession` issue a title call. `activateTmuxPane` does not retitle
+(`index.js:9919-9931`):
 
-- `index.js:8490` → `const title = buildSubagentPaneTitle(description);`
-- `index.js:8491` → `["select-pane", "-t", paneId, "-T", title]`
-- `index.js:8578` → `const title = buildSubagentPaneTitle(description);`
-- `index.js:8579` → `["select-pane", "-t", paneId, "-T", title]`
+- `index.js:9789` → `const title = buildSubagentPaneTitle(description);`
+- `index.js:9790` → `["select-pane", "-t", paneId, "-T", title]`
+- `index.js:9877` → `const title = buildSubagentPaneTitle(description);`
+- `index.js:9878` → `["select-pane", "-t", paneId, "-T", title]`
 
 Exact argv:
 
@@ -834,30 +902,29 @@ select-pane
   omo-subagent-<first 20 NUL-stripped chars of description, `#` doubled>
 ```
 
-The title is built by `buildSubagentPaneTitle` (`index.js:8402`–`index.js:8405`,
-bare): NUL-strip, slice to `PANE_TITLE_DESCRIPTION_LIMIT` (20, `index.js:8414`),
+The title is built by `buildSubagentPaneTitle` (`index.js:9701-9704`,
+bare): NUL-strip, slice to `PANE_TITLE_DESCRIPTION_LIMIT` (20, `index.js:9713`),
 and `escapeTmuxFormat` doubling every `#` to `##` so tmux does not read it as a
 format opener.
 
 `select-pane` carries no payload, so by the definition in section 3 it is not
-one of the five. It is listed because it always follows one of them.
+one of the payload call sites.
 
 ### 3.7 Pane-id capture
 
-- `index.js:8486` → `const paneId = result.output;`
-- `index.js:8487` → `if (result.exitCode !== 0 || !paneId) {`
+- `index.js:9785` → `const paneId = result.output;`
+- `index.js:9786` → `if (result.exitCode !== 0 || !paneId) {`
 
-The pane id is read from `result.output` and is **not trimmed**, and an empty
-string counts as failure. So the bridge must not introduce a trailing newline
-into stdout of a `split-window`, `new-window` or `new-session` it forwards. This
-is a byte-transparency requirement on the *response* side, not just the request
-side.
+The pane id is read from `result.output` without a second trim: the shared
+runner already applies `stdout.trim()` (`index.js:9515`). Empty output or a
+non-zero exit counts as failure. The bridge must preserve the backend's pane
+id and keep its own diagnostics out of command stdout.
 
 ### 3.8 Teardown, and the success-on-failure rule
 
-- `index.js:8520` → `["send-keys", "-t", paneId, "C-c"]`
-- `index.js:8523` → `["kill-pane", "-t", paneId]`
-- `index.js:8525` → `result.exitCode !== 0 && /can't find pane/i.test(trimmedStderr)`
+- `index.js:9819` → `["send-keys", "-t", paneId, "C-c"]`
+- `index.js:9822` → `["kill-pane", "-t", paneId]`
+- `index.js:9824` → `result.exitCode !== 0 && /can't find pane/i.test(trimmedStderr)`
 
 A `kill-pane` against an already-dead pane is **treated as success** by OmO, but
 only when the stderr matches `/can't find pane/i`. If psmux's wording for that
@@ -890,30 +957,27 @@ LEFT half of the window with the subagent panes stacked in the RIGHT half.
 **What the carve-out costs, stated before the rules.** This section is not
 "pass-through with a footnote". Of the live rules:
 
-- **1b ADDS a backend invocation the caller never asked for.** For every
+- **1b ADDS a backend invocation the caller never asked for.** For the bare
   `set-window-option` on a `main-pane-*` option, the bridge issues a second psmux
   command — `select-layout main-vertical` or `select-layout main-horizontal` —
-  after the one OmO sent. On the three-command spawn sequence below the caller
-  sends three invocations and the backend sees four.
+  after the one OmO sent.
 - 1c drops a command outright and exits 0.
 - Retired in v2.0.0: 1a used to rewrite an argument the caller sent
   (`set-window-option main-pane-width "50%"` → `… "50"`). The sizing argv is
   now forwarded byte-identically; only the 1b follow-up is added.
 
-Nothing else in this document adds, drops or rewrites a backend command, and 1b
-is the only place the bridge originates a call. A reader who assumes "the bridge
-forwards what OmO sends, with the documented exceptions in section 7" will be
-wrong about 1b, so it is disclosed here rather than left to be discovered from a
-process trace.
+On the full three-command sequence below, rule 1b adds one backend invocation
+and rule 1c removes one: the backend sees two layout calls and one option set,
+not the three commands OmO sent. Team-mode translation is separate (§3.10).
 
-The three commands OmO emits around every subagent spawn and every subagent
-close, in this order, as three separate process invocations:
+The full subagent layout sequence, in order, when the action executor can
+resolve the source window and its main pane (`index.js:219068-219084`):
 
 | # | argv | source |
 |---|---|---|
-| 1 | `select-layout main-vertical` | `index.js:8975` |
-| 2 | `set-window-option <main-pane-width\|main-pane-height> <n>%` | `index.js:8981-8982` |
-| 3 | `resize-pane -t <mainPaneId> -x <cells>` | `index.js:9001` |
+| 1 | `select-layout <layout>` (`main-vertical` by default) | `index.js:10274` |
+| 2 | `set-window-option <main-pane-width\|main-pane-height> <n>%` (`main-*` layouts only) | `index.js:10279-10281` |
+| 3 | `resize-pane -t <mainPaneId> -x <cells>` | `index.js:10300` |
 
 `main-vertical` is the correct layout and the bridge does not change which layout
 is used: in psmux it is the `Horizontal` split whose first child is the main pane
@@ -1026,10 +1090,9 @@ means.** A `set-window-option` without `-g` now writes the target window's own
 option table (`src/server/connection.rs:3901` through
 `src/server/connection.rs:3921`), and `apply_layout` reads the option from the
 window it is applying the layout to, falling back to the global store. OmO emits
-both calls without `-t` (`index.js:8981-8982`), so the write and the follow-up
-land on the same active window. A caller that targets the write but leaves the
-follow-up untargeted could split the two; the bridge is not such a caller and
-does not invent a `-t` for the follow-up.
+both calls without `-t` (`index.js:10274`, `index.js:10281`), so the write and
+the follow-up both use the implicit active-window target. The bridge does
+not invent a `-t` for the follow-up; see section 9.5 for concurrent clients.
 
 So the bridge runs a **second** psmux command after the corrected
 `set-window-option`:
@@ -1048,19 +1111,18 @@ The mapping is not a guess. `main_pane_width` is read by the `main-vertical` arm
 and `main_pane_height` by the `main-horizontal` arm, and OmO emits exactly these
 two options for its two `main-*` layouts:
 
-- `index.js:8980` → `if (layout.startsWith("main-")) {`
-- `index.js:8981` → `const dimension = layout === "main-horizontal" ? "main-pane-height" : "main-pane-width";`
+- `index.js:10279` → `if (layout.startsWith("main-")) {`
+- `index.js:10280` → `const dimension = layout === "main-horizontal" ? "main-pane-height" : "main-pane-width";`
 
 The re-applied command carries **no `-t`**, matching the `select-layout` shape
-OmO itself emits at `index.js:8975`, and carries the same leading `-L` / `-S` /
+OmO itself emits at `index.js:10274`, and carries the same leading `-L` / `-S` /
 `-f` globals as the primary command, so both reach the same psmux server.
 Section 9 records separately that an injected `-t` would be discarded by psmux
 before dispatch; this rule does not rest on that, and would be unchanged if
 section 9 settled the other way. Its stdout, stderr and exit code are all
 discarded: OmO spawns its own layout calls with `stdout: "ignore", stderr:
-"ignore"` (`index.js:8976-8977`, `index.js:8982`) and awaits each without reading
-a code (`index.js:8979`, `index.js:8986`), and the primary command's exit code is
-the only one OmO branches on (`index.js:8487`).
+"ignore"` (`index.js:10275-10276`, `index.js:10282-10283`) and awaits each without
+reading a code (`index.js:10278`, `index.js:10285`).
 
 **MEASURED 2026-10-07 at v3.3.8, and this rule needed it more than rule 1a did.**
 The same run as rule 1a — `.omo/evidence/ci-main-pane-width-probe.json` — tests
@@ -1313,11 +1375,12 @@ number as a percentage.
 **Scope note, because `-l` exposes it.** Rule 1c keys on a bare `-x` or `-y`
 element, so a `-l`-form `resize-pane` would **pass through** and land on that
 downward-step fallback. No cited OmO argv takes that form: the two `resize-pane`
-invocations in the bundle are `index.js:9001` (`-x <cells>`) and `index.js:21845`
-(`-x "30%"`, in team-mode layout). The second one is a percentage form, so rule
-1c suppresses it as well, and by the `-x 99%` reasoning above that suppression is
-correct on psmux. An agent-authored `-l` argv is not off-path in the same way and
-would need its own decision, which this document does not make.
+invocations in the bundle are `index.js:10300` (`-x <cells>`) and `index.js:24914`
+(`-x "30%"`, in team-mode layout). The first is the cell-count form rule 1c
+suppresses; the second is the percentage form rule 1e rewrites, and by the
+`-x 99%` reasoning above, forwarding it unchanged would be wrong on psmux. An
+agent-authored `-l` argv is not off-path in the same way and would need its own
+decision, which this document does not make.
 
 `-Z` is **not** affected. Zoom is a different request, checked before the `-x`/`-y`
 arms, and it works:
@@ -1368,74 +1431,75 @@ demonstrated.
 OmO's team-mode visualization is gated separately from the subagent-pane gates
 in section 4. The config key is `team_mode.tmux_visualization`, off by default:
 
-- `index.js:100191` → `var TeamModeConfigSchema = z49.object({`
-- `index.js:100193` → `tmux_visualization: z49.boolean().default(false),`
+- `index.js:146822` → `var TeamModeConfigSchema = z51.object({`
+- `index.js:146824` → `tmux_visualization: z51.boolean().default(false),`
 
-(The schema runs to `index.js:100203`; the default is the whole of the gating
-fact.) When `resolveCallerTmuxSession` (`index.js:21730-21758`) returns null,
+(The schema runs to `index.js:146834`.) When `resolveCallerTmuxSession`
+(`index.js:24799-24827`) returns null,
 no layout is attempted at all:
 
-- `index.js:21878` → `deps.log("tmux visualization requires a resolvable caller tmux pane, skipping", { teamRunId });`
+- `index.js:24947` → `deps.log("tmux visualization requires a resolvable caller tmux pane, skipping", { teamRunId });`
 
-The caller session is resolved with two `display` calls carrying `-F`; in
-5.1.79 the second is emitted multi-line at `index.js:21742-21749` (bare), and
+The caller session is resolved with two `display` calls carrying `-F`; the
+second spans `index.js:24811-24818` (bare), and
 the cited line is its format selector:
 
-- `index.js:21734` → `const sessionResult = await runCommand(tmuxPath, ["display", "-p", "-F", "#{session_id}", "-t", callerPaneId]);`
-- `index.js:21746` → `"#{session_name}:#{window_index}",`
+- `index.js:24803` → `const sessionResult = await runCommand(tmuxPath, ["display", "-p", "-F", "#{session_id}", "-t", callerPaneId]);`
+- `index.js:24815` → `"#{session_name}:#{window_index}",`
 
 and the returned strings must match the session and window-target patterns
-(`index.js:21739` tests `TMUX_SESSION_ID_PATTERN` against the session id;
-`index.js:21754` tests `TMUX_WINDOW_TARGET_PATTERN` against the window
+(`index.js:24808` tests `TMUX_SESSION_ID_PATTERN` against the session id;
+`index.js:24823` tests `TMUX_WINDOW_TARGET_PATTERN` against the window
 target). Anything that corrupts the `display` output therefore skips the whole
 team layout, which is why rule D0 below is load-bearing rather than cosmetic.
 
-Per member, `createTeamLayoutInCallerWindow` (`index.js:21819-21849`) emits, in
-this order: `list-panes` in the caller window first (via `listPanesInWindow`):
+`createTeamLayoutInCallerWindow` (`index.js:24888-24918`) lists the caller
+window's panes once, before the per-member loop (via `listPanesInWindow`):
 
-- `index.js:21777` → `const result = await deps.runTmuxCommand(tmuxPath, ["list-panes", "-t", windowTarget, "-F", "#{pane_id}"]);`
+- `index.js:24846` → `const result = await deps.runTmuxCommand(tmuxPath, ["list-panes", "-t", windowTarget, "-F", "#{pane_id}"]);`
 
-then `split-window`, built by `buildSplitArgs` (the first split — emitted at
-`index.js:21789-21803`, bare — carries `-l 70%`; later splits carry no `-l`,
-alternate `-v`/`-h`, and split the middle teammate pane rather than the last —
-second arm at `index.js:21805-21817`, bare):
+Then, per member, it issues `split-window`, built by `buildSplitArgs`. With
+no teammate panes yet (`index.js:24857-24873`, bare), the split targets the
+caller and carries `-h -l 70%`. Otherwise it carries no `-l`, chooses `-v` or
+`-h` by teammate count, and targets the middle teammate pane
+(`index.js:24852-24854`, `index.js:24874-24886`, bare):
 
-- `index.js:21797` → `"70%",`
+- `index.js:24866` → `"70%",`
 
-The working directory now travels as a `-c` operand, tmux-format-escaped
-(`escapeTmuxFormat`, same `##` helper as the pane titles). The team attach
-command itself is single-quote-only (`shellSingleQuote`,
-`index.js:21725-21727`, bare), a narrower escaper than the subagent path's
-`shellQuoteForNestedCommand`. No claim is made here about whether that narrower
-escaper round-trips every directory spelling; the bridge forwards the team
-attach verbatim and the classification below does not depend on it.
+Both split forms put the optional auth `-e` pairs immediately after the verb
+and the working directory last as a `-c` operand, escaped with `escapeTmuxFormat`
+(the same `##` helper as the subagent titles). Team attach quotes each value
+with `shellSingleQuote` (`index.js:24794-24796`), not the nested-shell quoting
+of the subagent templates.
 
 then a `select-pane` title call:
 
-- `index.js:21830` → `await deps.runTmuxCommand(tmuxPath, ["select-pane", "-t", paneId, "-T", `${TEAM_PANE_TITLE_PREFIX}${member.name}`]);`
+- `index.js:24899` → `await deps.runTmuxCommand(tmuxPath, ["select-pane", "-t", paneId, "-T", \`${TEAM_PANE_TITLE_PREFIX}${member.name}\`]);`
 
 then two `set-option -p` calls:
 
-- `index.js:21831` → `await deps.runTmuxCommand(tmuxPath, ["set-option", "-p", "-t", paneId, OMO_ATTACH_SERVER_URL_OPTION2, serverUrl]);`
-- `index.js:21837` → `OMO_ATTACH_SESSION_ID_OPTION,`
+- `index.js:24900` → `await deps.runTmuxCommand(tmuxPath, ["set-option", "-p", "-t", paneId, OMO_ATTACH_SERVER_URL_OPTION2, serverUrl]);`
+- `index.js:24906` → `OMO_ATTACH_SESSION_ID_OPTION,`
 
-(The second write is emitted across `index.js:21832-21839` in 5.1.79, bare.)
+(The second write spans `index.js:24901-24908`, bare.)
 
 then `send-keys` with the attach command plus `Enter`:
 
-- `index.js:21840` → `await deps.runTmuxCommand(tmuxPath, ["send-keys", "-t", paneId, buildAttachCommand(member, serverUrl), "Enter"]);`
+- `index.js:24909` → `await deps.runTmuxCommand(tmuxPath, ["send-keys", "-t", paneId, buildAttachCommand(member, serverUrl), "Enter"]);`
 
 and after all members, a targeted `select-layout` and a caller resize:
 
-- `index.js:21842` → `const layoutResult = await deps.runTmuxCommand(tmuxPath, ["select-layout", "-t", windowTarget, "main-vertical"]);`
-- `index.js:21845` → `const resizeResult = await deps.runTmuxCommand(tmuxPath, ["resize-pane", "-t", callerPaneId, "-x", "30%"]);`
+- `index.js:24911` → `const layoutResult = await deps.runTmuxCommand(tmuxPath, ["select-layout", "-t", windowTarget, "main-vertical"]);`
+- `index.js:24914` → `const resizeResult = await deps.runTmuxCommand(tmuxPath, ["resize-pane", "-t", callerPaneId, "-x", "30%"]);`
 
-None of these carries a payload, so all classify as `pass-through`, and all
-are handled on the translate stage on the same branch as rules 1b-1c. One live
-rule (1e) plus rule D0 carve the carve-out, each pinned to a named psmux defect
-still present at v3.4.0, plus the `display` rewrite that the whole sequence
-depends on. A further rule, 1d, used to carve it too; v2.0.0 retired it, and the
-two `@omo_attach_*` writes are now forwarded like any other `set-option`.
+None of these carries a section 1 payload, so all classify as `pass-through`.
+Rules 1e and D0 act during translation. The bridge also already rewrites the
+exact authenticated `send-keys -t <pane> <attach text> Enter` shape (rule 1f
+in `src/translate.ts`): it replaces only the POSIX-prefixed attach text with
+the pane helper command. The helper consumes the auth file from the pane's
+environment; team splits forward their `-e` pairs because they have no
+section 1 payload. Unauthenticated team attach text passes through. Rule 1d
+is retired in v2.0.0: both `@omo_attach_*` writes are forwarded.
 
 #### Rule 1d — RETIRED in v2.0.0 (was: `set-option -p ... @omo_attach_*` suppressed, not forwarded)
 
@@ -1468,15 +1532,16 @@ the slug with it — `SuppressionReason` in `src/translate.ts` now carries only
 rule 1c's slug — because a forwarded write needs no reason.
 
 Forwarding is safe because OmO ignores both results: the two calls at
-`index.js:21831-21839` are awaited bare, with no success check and no branch
+`index.js:24900-24908` are awaited bare, with no success check and no branch
 on the outcome. `@omo_attach_session_id` has no readers anywhere else in the
-bundle (a search for the string finds only its definition at `index.js:21950`
-and the write at `index.js:21837`). The only reader of
-`@omo_attach_server_url` skips a pane whose URL resolves to null:
+bundle (the option is defined at `index.js:25019` and used only for the write
+at `index.js:24906`). The stale-attach sweep uses `@omo_attach_server_url`
+first, falls back to the pane start command, and skips a pane whose URL
+resolves to null:
 
-- `index.js:9476` → `const rawServerUrl = pane.attachServerUrl || extractAttachServerUrl(pane.commandLine);`
-- `index.js:9477` → `if (rawServerUrl === null)`
-- `index.js:9478` → `continue;`
+- `index.js:10775` → `const rawServerUrl = pane.attachServerUrl || extractAttachServerUrl(pane.commandLine);`
+- `index.js:10776` → `if (rawServerUrl === null)`
+- `index.js:10777` → `continue;`
 
 so absence reads as "unknown", not as failure.
 
@@ -1501,7 +1566,7 @@ them at all.
 
 #### Rule 1e: the team resize becomes `set-option main-pane-width <n>` plus a re-applied layout
 
-`resize-pane -t <callerPane> -x "30%"` (`index.js:21845`) carries a bare `-x`,
+`resize-pane -t <callerPane> -x "30%"` (`index.js:24914`) carries a bare `-x`,
 so rule 1c would suppress it, leaving psmux's 60% default. But this exact
 shape is a PERCENTAGE on `-x` with no `-y` and no `-Z`, and psmux has a sizing
 option that means the same thing: `main-pane-width` is parsed as a bare
@@ -1578,11 +1643,11 @@ psmux and stays byte-identical.
 "psmux-client-treats-display-F-as-message-text"` (`src/translate.ts`
 `RewriteReason`; `src/cli.ts` record key), because the logged argv alone
 cannot say whether the caller omitted the flag or the bridge did. OmO's use
-sites are `index.js:21734` and `index.js:21742`. Without this rule the whole
+sites are `index.js:24803` and `index.js:24811`. Without this rule the whole
 team layout is skipped: the corrupted `-F $N` output fails the session-id
 pattern test, `resolveCallerTmuxSession` returns null, and the layout logs
 the skip (measured baseline: `-F $1303` against the pattern at
-`index.js:21739`; `.omo/evidence/issue-1-team-layout-probe-before.json`,
+`index.js:24808`; `.omo/evidence/issue-1-team-layout-probe-before.json`,
 direct arm).
 
 #### Measured results, with on-disk artifacts
@@ -1620,75 +1685,107 @@ citations and not inferences: each row names the file that holds it.
 
 ## 4. The gating predicates
 
-OmO emits **no pane command at all** unless every gate below opens. All three
-look identical from outside, which is why they are recorded together.
+These are the four gates for subagent pane creation on the tmux/psmux path.
+They are not blanket prerequisites for every tmux verb: respawn, teardown and
+team-mode visualization have their own call paths.
 
 ### 4.1 Gate one: config enabled
 
-- `index.js:100264` → `var TmuxConfigSchema = z53.object({`
-- `index.js:100265` → `enabled: z53.boolean().default(false),`
+- `index.js:146895` → `var TmuxConfigSchema = z55.object({`
+- `index.js:146896` → `enabled: z55.boolean().default(false),`
 
-Off by default. This is the reason a stock Windows OmO produces zero panes and
-no error.
+Off by default. The OpenCode runtime tests `pluginConfig.tmux?.enabled ?? false`
+and parses `pluginConfig.tmux` through `TmuxConfigSchema`
+(`index.js:202039-202044`). It resolves the effective config from user and
+project layers, including `[opencode]` and the selected profile
+(`index.js:146153-146167`); reading one user file is not a check of every layer.
+
+**User-config path selection changed in 5.1.203.** In order:
+
+1. `resolveUserOmoConfigDirectory` uses an explicit agent directory when
+   agent-dir-only mode is enabled (`index.js:142506-142511`). The first non-empty
+   `OMO_CODING_AGENT_DIR`, `SENPI_CODING_AGENT_DIR` or `PI_CODING_AGENT_DIR` wins
+   (`index.js:141962`, `index.js:141984-141991`). The first recognized
+   `*_CONTEXT_FILES_AGENT_DIR_ONLY` flag in the same prefix order wins; if
+   none is recognized, `contextFiles.agentDirOnly: true` in the agent
+   directory's `settings.jsonc` (or `settings.json`) enables it
+   (`index.js:141963-141983`, `index.js:141992-142017`).
+2. Otherwise, a non-blank `OMO_HOME` names the config directory directly
+   (`index.js:142497-142502`). With no override, the previous default remains:
+   `.omo` under the home resolved from `HOME ?? USERPROFILE ?? process.cwd()`
+   (`index.js:142493-142500`).
+
+Within that directory OmO still prefers `omo.jsonc`, then `omo.json`, and
+reports the `omo.jsonc` path if neither exists (`index.js:142512-142519`).
+The setting and its default did not change; the file that supplies it can.
 
 ### 4.2 Gate two: inside a multiplexer
 
-- `index.js:8295` → `function isInsideTmuxEnvironment(environment) {`
-- `index.js:8296` → `return Boolean(environment.TMUX);`
-- `index.js:8301` → `function isInsideTmux() {`
-- `index.js:8450` → `if (!deps.isInsideTmux() && !deps.isCmuxCompatEnvironment()) {`
+- `index.js:9594` → `function isInsideTmuxEnvironment(environment) {`
+- `index.js:9595` → `return Boolean(environment.TMUX);`
+- `index.js:9600` → `function isInsideTmux() {`
+- `index.js:9749` → `if (!deps.isInsideTmux() && !deps.isCmuxCompatEnvironment()) {`
 
-The predicate is a bare truthiness test on the `TMUX` environment variable. No
-value validation, no socket check, no liveness probe. Section 5 explains why
-that is enough, given psmux.
+`isInsideTmuxEnvironment` tests `TMUX` for truthiness, with no socket or
+liveness check. Section 5 explains why that is enough for psmux. The inline
+path also accepts the separate cmux-compatibility predicate. In 5.1.203 a
+`TMUX` value containing `cmux-omo` now matches that predicate, alongside the
+prior `cmuxterm` and `CMUX_SOCKET_PATH` cases (`index.js:9460-9463`). A newly
+matched environment can prefer `cmux` on PATH (`index.js:10453-10461`), choose
+direct attach rather than a placeholder for the inline split, or hit the
+existing authenticated-cmux skip (`index.js:9767-9772`). This does not change
+argv on the ordinary psmux path.
 
 ### 4.3 Gate three: the OpenCode server answers a health check
 
-- `index.js:8457` → `const serverRunning = await deps.isServerRunning(serverUrl);`
-- `index.js:8462` → `const tmux = await deps.getTmuxPath();`
-- `index.js:171289` → `function resolveServerUrl(rawServerUrl, env, log) {`
-- `index.js:171299` → `ctx.serverUrl has port 0; falling back.`
+- `index.js:9756` → `const serverRunning = await deps.isServerRunning(serverUrl);`
+- `index.js:9657` → `if (response?.ok || response?.status === 401 || response?.status === 403) {`
+- `index.js:219566` → `function resolveServerUrl(rawServerUrl, env, log) {`
+- `index.js:219576` → `ctx.serverUrl has port 0; falling back.`
 
-INFERRED: `resolveServerUrl` reads `OPENCODE_PORT` and otherwise falls back to a
-default, so on Windows an `opencode` that binds no explicit port produces a
-server URL that the health check never reaches, and every pane is skipped with
-no user-visible error. The citation supports the function's existence and the
-fallback warning; the causal chain to "zero panes" is inference from gate three
-plus that warning.
+`isServerRunning` short-circuits for an in-process running marker or a cached
+positive result for the same URL; otherwise it fetches `/global/health` and
+accepts `response.ok`, HTTP 401 or HTTP 403 (`index.js:9634-9675`).
+`resolveServerUrl` keeps a parseable server URL whose port is not `0`. A
+missing or unparseable URL or port `0` uses `http://localhost:<port>`, built
+from `OPENCODE_PORT` if it parses to an integer in `1..65535`, or `4096`
+otherwise (`index.js:219566-219589`).
+
+INFERRED: if the real server is listening on a different port and the health
+gate cannot confirm the fallback URL, `spawnTmuxPane` skips the launch
+(`index.js:9757-9760`). Neither the fallback nor the health predicate changed
+between the two pins.
 
 ### 4.4 Gate four: a `tmux` on PATH that answers `-V`
 
 This is the gate that makes the whole bridge mechanism work, and it is stricter
 than it looks:
 
-- `index.js:9132` → `async function findVerifiedTmuxPath() {`
-- `index.js:9133` → `const path = await findCommandPath("tmux");`
-- `index.js:9138` → `const verifyProc = spawn([path, "-V"], {`
-- `index.js:9144` → `if (verifyExitCode !== 0) {`
-- `index.js:8462` → `const tmux = await deps.getTmuxPath();`
+- `index.js:10431` → `async function findVerifiedTmuxPath() {`
+- `index.js:10432` → `const path = await findCommandPath("tmux");`
+- `index.js:10437` → `const verifyProc = spawn([path, "-V"], {`
+- `index.js:10443` → `if (verifyExitCode !== 0) {`
+- `index.js:9761` → `const tmux = await deps.getTmuxPath();`
 
-**The contract consequence, stated as a requirement:** the shim must answer
-`-V` with **exit code 0**. A shim that answers `-V` correctly but exits non-zero,
-or that does not recognise `-V` and falls through to a passthrough that fails,
-makes `getTmuxPath()` return null, and every tmux feature then silently no-ops
-with no error at all.
+`findCommandPath` first uses `bunWhich`, then falls back to `where tmux` on
+Windows (`index.js:10397-10430`). **The shim must answer `-V` with exit code
+0** on the native tmux path; the resolver does not parse a version from stdout.
 
-INFERRED: the requirement that `-V` exit 0 is derived directly from
-`index.js:9144` returning null on non-zero and from `index.js:8462` feeding that
-null into the skip path. The silent-no-op consequence is inferred from there
-being no error branch on that path.
+INFERRED: if the first native tmux candidate is the shim and `-V` fails,
+`findVerifiedTmuxPath` returns null (`index.js:10443-10445`), and
+`spawnTmuxPane` logs a skip instead of issuing `split-window`
+(`index.js:9761-9765`).
 
 ### 4.5 There is no config field for the tmux binary
 
-`TmuxConfigSchema` (`index.js:100264`) has no path or binary field, and its
-generated JSON schema sets `additionalProperties: false`.
+`TmuxConfigSchema` (`index.js:146895-146903`) has no path or binary field.
+The canonical tarball's `dist/oh-my-opencode.schema.json` also specifies
+`additionalProperties: false` for `properties.tmux`.
 
-INFERRED: therefore no OmO configuration key and no environment variable can
-redirect the tmux binary, and **PATH ordering is the only available lever** for
-interception. This is the load-bearing reason the bridge is a PATH shim and not a
-configured backend. The absence of such a field is inferred from the cited schema
-object plus the `additionalProperties: false` claim, which is asserted in the
-research draft rather than cited to a line here.
+INFERRED: native lookup still resolves the literal `tmux` name (§4.4), so the
+bridge intercepts it by taking precedence on PATH rather than by setting an
+OmO binary override. The cmux branch is a separate lookup, not a native tmux
+binary setting.
 
 ---
 
@@ -1757,7 +1854,7 @@ therefore historical at v3.3.8 and no longer accurate at v3.4.0.
 
 ## 6. The payload is always the final positional argument
 
-Every one of the five shapes in section 3 puts its payload last, after all
+Every form in section 3 puts its payload last, after all
 flags and after all `-e` pairs. This is what makes the grammar parseable without a
 full tmux option parser: the payload is whatever remains at the end.
 
@@ -1782,7 +1879,7 @@ credential boundary (§8.2).
 ### 7.1 Defect 1: `respawn-pane` dropped a positional command operand at v3.3.8
 
 At **v3.3.8** the command operand was read **only** behind `--`. There was no
-positional fallback, so OmO's no-`--` argv (`index.js:8573`, `index.js:8620`)
+positional fallback, so OmO's no-`--` argv (`index.js:9872`, `index.js:9919`)
 lost its payload and the pane came back as a default shell.
 
 **Fixed at v3.4.0.** The command is now read behind `--` or, when `--` is
@@ -1857,14 +1954,14 @@ The helper's own comment records that `split-window` and `new-window` collect
 their `-e` values inline, and that `new-session` did too at v3.3.8; the v3.4.0
 change adds the two respawn verbs rather than replacing the other three paths.
 
-**Bridge response: strip `-e` on all five payload forms and deliver the
+**Bridge response: strip `-e` on all six forms at the five payload sites and deliver the
 assignments through the pane helper's environment slots.** This was introduced
 for the 3.3.8 drop, but it is retained deliberately at v3.4.0: it is the one
 credential-delivery mechanism, it keeps values out of the psmux argv, and it
 preserves the helper's consume-once and verified-delete behavior (§2.2).
 Forwarding `-e` through psmux instead would put the values back in argv and
 bypass that boundary. The `OPENCODE_SERVER_PASSWORD_FILE` path
-(`index.js:8281`) is delivered by the same mechanism.
+(`index.js:9580`) is delivered by the same mechanism.
 
 INFERRED: the credential must still be redacted from the bridge's own logs
 (section 2.2), and the env-slot/file delivery remains the shipped path at
@@ -2000,18 +2097,18 @@ Nothing downstream may inject a `-t` onto `select-layout`. That was already
 settled on source (9.1) and the measurement confirms it: an injected `-t` is
 stripped before dispatch, so it cannot retarget anything.
 
-OmO applies the layout with no target at all. At 5.1.79 the calls live in
-`applyLayout`; `calculateMainPaneWidth` is now a pure width calculation, and the
-5.1.60 record listed these same calls under it:
+OmO applies the subagent layout with no target at all. `applyLayout` issues
+the layout and sizing-option calls; `calculateMainPaneWidth` only computes a
+width for `enforceMainPaneWidth`:
 
-- `index.js:8968` → `async function applyLayout(tmux, layout, mainPaneSize, deps) {`
-- `index.js:8975` → `const layoutProc = spawnCommand([tmux, "select-layout", layout], {`
-- `index.js:8982` → `const sizeProc = spawnCommand([tmux, "set-window-option", dimension, \`${mainPaneSize}%\`], {`
-- `index.js:9001` → `await deps.runTmuxCommand(tmux, ["resize-pane", "-t", mainPaneId, "-x", String(mainWidth)]);`
+- `index.js:10267` → `async function applyLayout(tmux, layout, mainPaneSize, deps) {`
+- `index.js:10274` → `const layoutProc = spawnCommand([tmux, "select-layout", layout], {`
+- `index.js:10281` → `const sizeProc = spawnCommand([tmux, "set-window-option", dimension, \`${mainPaneSize}%\`], {`
+- `index.js:10300` → `await deps.runTmuxCommand(tmux, ["resize-pane", "-t", mainPaneId, "-x", String(mainWidth)]);`
 
 Note the asymmetry in that last group. The **width** enforcement carries an
-explicit target (`-t mainPaneId`, `index.js:9001`). The **layout** call does not
-(`index.js:8975`). So `select-layout` is the odd one out among the layout verbs.
+explicit target (`-t mainPaneId`, `index.js:10300`). Neither the **layout** call
+(`index.js:10274`) nor the sizing-option call (`index.js:10281`) is targeted.
 
 Two options, and the bridge must be built to survive either until the question
 is settled:
@@ -2568,8 +2665,8 @@ now work, but the bridge does not depend on it.
 INFERRED: the bridge's own descriptor remains the correct correlation record.
 The bridge is the only party that applies `-e` on the respawn
 path (section 7), so it can record pane ownership at the moment it performs a
-translation, keyed on the pane id OmO itself supplies (`index.js:8486`,
-`index.js:8573`). That is the reason `src/descriptor.ts` exists; it is now a
+translation, keyed on the pane id OmO itself supplies (`index.js:9785`,
+`index.js:9872`). That is the reason `src/descriptor.ts` exists; it is now a
 design choice rather than a workaround for the v3.3.8 format trap.
 
 ---
@@ -2650,7 +2747,7 @@ parity harness keeps `-L` because that is the lever it already verifies.
 - `installer/psmux.nsi:126` → `File "${SOURCE_DIR}\tmux.exe"`
 
 Three binaries are installed side by side, including `tmux.exe`. This is the
-mechanism that makes `findCommandPath("tmux")` (`index.js:9133`) able to find
+mechanism that makes `findCommandPath("tmux")` (`index.js:10432`) able to find
 something at all on a Windows box with no tmux installed.
 
 INFERRED: the shim must be named `tmux.exe` and must precede psmux's own
@@ -2792,7 +2889,7 @@ placeholder shell is switched to `pwsh`, that input is lossy on Windows PowerShe
 ## 14. Maintenance
 
 This document is only true of the oh-my-openagent recorded as
-`omo.verifiedAgainst` in `scripts/contract/pins.json` (**5.1.79** at this
+`omo.verifiedAgainst` in `scripts/contract/pins.json` (**5.1.207** at this
 revision) and of psmux **v3.4.0**. The v2.0.0 floor is exactly psmux 3.4.0:
 the retired responses in sections 7 and 8 (rule 1a, the `--` insertion,
 rule 1d) stay retired, and the env-slot delivery stays as the credential

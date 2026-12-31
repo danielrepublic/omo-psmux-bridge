@@ -48,9 +48,8 @@ $report = $ReportPath
 $doctorSrc = Join-Path $bridgeBin 'bridge-doctor.ps1'
 $psExe = 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
 
-# The version the synthetic bundles below are pinned to, read from the doctor
-# under test so the two cannot disagree. The doctor in turn reads it from
-# scripts/contract/pins.json's omo.verifiedAgainst.
+# Use the doctor's stamped default for synthetic versions. Case J separately
+# verifies the default and anchors against the real cached package.
 $doctorText = [System.IO.File]::ReadAllText($doctorSrc)
 $cm = [regex]::Match($doctorText, "\`$FrozenOmoVersion\s*=\s*'([^']+)'")
 $contractVersion = $(if ($cm.Success) { $cm.Groups[1].Value } else { '<unknown>' })
@@ -281,21 +280,13 @@ $ownedPath = $fixtureBin + ';' + (Join-Path $env:SystemRoot 'System32')
 # --- health fixture ----------------------------------------------------------
 #
 # An owned HTTP endpoint on an OS-assigned loopback port answering
-# GET /global/health. Two listeners in one child: `ok` answers 200, `bad` answers
-# 503, because "the server answered, but not ok" is a distinct silent failure that
-# OmO's `isServerRunning` reads as "not running".
+# GET /global/health. The listeners distinguish 200 and auth challenges (which
+# OmO accepts as running) from 503 (which OmO rejects).
 $healthBodyOk = '{"status":"ok","fixture":"bridge-doctor-harness"}'
 $healthBodyBad = '{"status":"degraded","fixture":"bridge-doctor-harness"}'
 $healthScript = @'
 param([string] $PortFile, [string] $BodyOk, [string] $BodyBad)
 $ErrorActionPreference = 'Stop'
-$ok  = New-Object System.Net.Sockets.TcpListener ([System.Net.IPAddress]::Loopback, 0)
-$bad = New-Object System.Net.Sockets.TcpListener ([System.Net.IPAddress]::Loopback, 0)
-$ok.Start()
-$bad.Start()
-$ports = ([System.Net.IPEndPoint]$ok.LocalEndpoint).Port.ToString() + ' ' + ([System.Net.IPEndPoint]$bad.LocalEndpoint).Port
-[System.IO.File]::WriteAllText($PortFile, $ports)
-
 function Get-Response {
     param([int] $Code, [string] $Reason, [string] $Body)
     return ('HTTP/1.1 ' + $Code + ' ' + $Reason + "`r`n" +
@@ -318,14 +309,26 @@ function Serve-One {
     } catch { }
     finally { try { $Client.Close() } catch { } }
 }
-$respOk  = Get-Response -Code 200 -Reason 'OK' -Body $BodyOk
-$respBad = Get-Response -Code 503 -Reason 'Service Unavailable' -Body $BodyBad
-# Single-threaded poll loop. TcpListener.Pending() never blocks, so both
-# listeners are serviced from one thread with no job, runspace or extra process
-# to leak.
+$responses = @{
+    200 = Get-Response -Code 200 -Reason 'OK' -Body $BodyOk
+    503 = Get-Response -Code 503 -Reason 'Service Unavailable' -Body $BodyBad
+    401 = Get-Response -Code 401 -Reason 'Unauthorized' -Body '{}'
+    403 = Get-Response -Code 403 -Reason 'Forbidden' -Body '{}'
+}
+$listeners = @{}
+$ports = foreach ($status in @(200, 503, 401, 403)) {
+    $listener = New-Object System.Net.Sockets.TcpListener ([System.Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    $listeners[$status] = $listener
+    ([System.Net.IPEndPoint]$listener.LocalEndpoint).Port
+}
+[System.IO.File]::WriteAllText($PortFile, ($ports -join ' '))
+# Pending() never blocks, so one child can service every listener.
 while ($true) {
-    while ($ok.Pending()) { Serve-One -Client $ok.AcceptTcpClient() -Response $respOk }
-    while ($bad.Pending()) { Serve-One -Client $bad.AcceptTcpClient() -Response $respBad }
+    foreach ($status in $listeners.Keys) {
+        $listener = $listeners[$status]
+        while ($listener.Pending()) { Serve-One -Client $listener.AcceptTcpClient() -Response $responses[$status] }
+    }
     Start-Sleep -Milliseconds 5
 }
 '@
@@ -344,14 +347,17 @@ while (-not (Test-Path -LiteralPath $portFile) -and $deadline.ElapsedMillisecond
 }
 $healthPort = 0
 $unhealthyPort = 0
+$authPorts = @{ 401 = 0; 403 = 0 }
 if (Test-Path -LiteralPath $portFile) {
     $parts = ([System.IO.File]::ReadAllText($portFile)).Trim() -split ' '
-    if ($parts.Count -ge 2) {
+    if ($parts.Count -eq 4) {
         $healthPort = [int]$parts[0]
         $unhealthyPort = [int]$parts[1]
+        $authPorts[401] = [int]$parts[2]
+        $authPorts[403] = [int]$parts[3]
     }
 }
-$healthUp = ($healthPort -gt 0) -and ($unhealthyPort -gt 0)
+$healthUp = ($healthPort -gt 0) -and ($unhealthyPort -gt 0) -and ($authPorts[401] -gt 0) -and ($authPorts[403] -gt 0)
 $deadPort = Get-FreeLoopbackPort
 
 # --- config fixtures ---------------------------------------------------------
@@ -390,39 +396,55 @@ $emptyFixtureDir = New-Dir (Join-Path $work 'registry-fixture-empty')
 
 # --- package fixtures for check 5 -------------------------------------------
 #
-# A synthetic bundle proves the drift DETECTOR works. It does not prove anything
-# about the real 5.1.43 bundle, and case J below is the one that does that, by
-# reading the INSTALLED package tree read-only.
+# Synthetic split packages exercise dependency resolution and drift detection.
+# Case J checks the source anchors against the real cached bundle instead.
+function New-SyntheticAlias {
+    param([string] $ModulesDir)
+    $dir = Join-Path $ModulesDir 'oh-my-openagent'
+    Write-File (Join-Path $dir 'package.json') ('{ "name": "oh-my-openagent", "version": "' + $contractVersion + '", "dependencies": { "oh-my-opencode": "' + $contractVersion + '" } }') | Out-Null
+    return $dir
+}
 function New-SyntheticBundle {
     param([string] $Root, [int] $DriftLine)
-    $rel = 'oh-my-openagent@latest\node_modules\oh-my-openagent'
-    $dir = New-Dir (Join-Path $Root $rel)
+    $modules = Join-Path $Root 'oh-my-openagent@latest\node_modules'
+    New-SyntheticAlias $modules | Out-Null
+    $dir = Join-Path $modules 'oh-my-opencode'
     $distDir = New-Dir (Join-Path $dir 'dist')
-    Write-File (Join-Path $dir 'package.json') ('{ "name": "oh-my-openagent", "version": "' + $contractVersion + '" }') | Out-Null
+    Write-File (Join-Path $dir 'package.json') ('{ "name": "oh-my-opencode", "version": "' + $contractVersion + '" }') | Out-Null
     $maxLine = 1
     foreach ($a in $anchorTable) { if ($a.Line -gt $maxLine) { $maxLine = $a.Line } }
-    # 1-BASED source line N lives at $lines[N-1], and the array is written with
-    # WriteAllLines rather than `+=` in a loop: the highest anchor is line 156576,
-    # and PowerShell's string `+=` is O(n^2), which hangs on a 5 MB document.
+    # WriteAllLines keeps the empty filler lines in this 1-based source table.
     $lines = New-Object 'string[]' $maxLine
-    for ($i = 1; $i -le $maxLine; $i++) { $lines[$i - 1] = 'var filler_line_' + $i + ' = ' + $i + ';' }
     foreach ($a in $anchorTable) {
-        if ($a.Line -eq $DriftLine) { $lines[$a.Line - 1] = 'var drifted_at_' + $a.Line + ' = 1;' }
+        if ($a.Line -eq $DriftLine) { $lines[$a.Line - 1] = '// ' + $sentinel }
         else { $lines[$a.Line - 1] = $a.Text }
     }
-    # New-Dir created the PACKAGE root, not dist/: File.WriteAllLines will not
-    # create a missing parent, so writing here without it throws
-    # DirectoryNotFoundException and the harness dies before any case runs.
-    New-Dir (Join-Path $dir 'dist') | Out-Null
     [System.IO.File]::WriteAllLines((Join-Path $distDir 'index.js'), $lines)
     return $Root
 }
 $pkgGood = New-SyntheticBundle -Root (Join-Path $work 'pkg-clean') -DriftLine 0
 $pkgDrift = New-SyntheticBundle -Root (Join-Path $work 'pkg-drift') -DriftLine $driftAnchorLine
+$cleanBundle = Join-Path $pkgGood 'oh-my-openagent@latest\node_modules\oh-my-opencode\dist\index.js'
+
+# An old alias-local dist contains good anchors, but the declared dependency
+# is absent from the selected cache. A second cache has a complete pair.
+$pkgMissing = Join-Path $work 'pkg-missing-backing'
+$decoyAlias = New-SyntheticAlias (Join-Path $pkgMissing 'oh-my-openagent@latest\node_modules')
+$decoyDist = New-Dir (Join-Path $decoyAlias 'dist')
+Copy-Item -LiteralPath $cleanBundle -Destination (Join-Path $decoyDist 'index.js') -Force
+$otherCache = New-Dir (Join-Path $pkgMissing ('oh-my-openagent@' + $contractVersion))
+Copy-Item -LiteralPath (Join-Path $pkgGood 'oh-my-openagent@latest\node_modules') -Destination $otherCache -Recurse -Force
+
+# The hoisted package is good, but the nearer dependency has the wrong version
+# with otherwise matching anchors. Neither source alone nor the alias can pass.
+$pkgWrong = New-SyntheticBundle -Root (Join-Path $work 'pkg-wrong-backing') -DriftLine 0
+$wrongDir = Join-Path $pkgWrong 'oh-my-openagent@latest\node_modules\oh-my-openagent\node_modules\oh-my-opencode'
+Write-File (Join-Path $wrongDir 'package.json') '{ "name": "oh-my-opencode", "version": "0.0.2" }' | Out-Null
+$wrongDist = New-Dir (Join-Path $wrongDir 'dist')
+Copy-Item -LiteralPath $cleanBundle -Destination (Join-Path $wrongDist 'index.js') -Force
 
 $livePkgRoot = Join-Path $env:USERPROFILE '.cache\opencode\packages'
-$livePkgOk = (Test-Path -LiteralPath (Join-Path $livePkgRoot 'oh-my-openagent@latest\node_modules\oh-my-openagent\dist\index.js')) -or
-             ((Test-Path -LiteralPath $livePkgRoot) -and (@(Get-ChildItem -LiteralPath $livePkgRoot -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'oh-my-openagent*' }).Count -gt 0))
+$livePkgOk = @(Get-ChildItem -LiteralPath $livePkgRoot -Directory -Filter 'oh-my-openagent*' -ErrorAction SilentlyContinue).Count -gt 0
 
 # --- host observation for the one inherently host-dependent case ------------
 $opencodeListener = $false
@@ -480,7 +502,8 @@ Say ('  live pkg root present  : ' + $livePkgOk + '  (' + $livePkgRoot + ')')
 Say ('  host opencode listener : ' + $opencodeListener + '  fallback_4096_busy=' + $fallbackBusy)
 Say ('  contract version       : ' + $contractVersion)
 Say ('  anchors read from doctor: ' + $anchorTable.Count + ' rows, max line ' + $(if ($anchorTable.Count -gt 0) { [string](($anchorTable | Measure-Object -Property Line -Maximum).Maximum) } else { 'n/a' }))
-Assert -Ok ($anchorTable.Count -eq 11) -Name 'the doctor still declares exactly 11 check-5 anchors' -Detail ('found=' + $anchorTable.Count)
+Assert -Ok $healthUp -Name 'the health fixture owns all four listeners' -Detail ('up=' + $healthUp)
+Assert -Ok ($anchorTable.Count -eq 12) -Name 'the doctor declares all 12 check-5 anchors' -Detail ('found=' + $anchorTable.Count)
 Assert -Ok ($driftAnchorLine -gt 0 -and @($anchorTable | Where-Object { $_.Line -eq $driftAnchorLine }).Count -eq 1) -Name ('the anchor this harness corrupts in case C exists at line ' + $driftAnchorLine) -Detail ('found=' + $driftAnchorLine)
 
 $snapBefore = Get-ReadOnlySnapshot -ExtraDirs @($fixtureBin)
@@ -494,12 +517,13 @@ $envNoPort = @{ PATH = $ownedPath; OPENCODE_PORT = $null }
 $envNoBridge = @{ PATH = (Join-Path $env:SystemRoot 'System32'); OPENCODE_PORT = [string]$healthPort }
 $envShadow = @{ PATH = ($fixtureBin + ';' + $shadowBin + ';' + (Join-Path $env:SystemRoot 'System32')); OPENCODE_PORT = [string]$healthPort }
 
-$healthyArgs = @('-Namespace', 'fxlive', '-Session', 'fresh', '-DataDir', $liveFixtureDir, '-ConfigPath', $onCfg, '-PackageRoot', $pkgGood)
+$baseArgs = @('-Namespace', 'fxlive', '-Session', 'fresh', '-DataDir', $liveFixtureDir, '-ConfigPath', $onCfg)
+$healthyArgs = $baseArgs + @('-PackageRoot', $pkgGood)
 
 # --- config-resolution fixtures ------------------------------------------------
 # The doctor's default -ConfigPath used to be a hardcoded
 # %USERPROFILE%\.omo\omo.jsonc. OmO resolves it as HOME ?? USERPROFILE ?? cwd and
-# then omo.jsonc, else omo.json (index.js:87886-87902), so the old default could
+# then omo.jsonc, else omo.json (index.js:142493-142518), so the old default could
 # point at a file OmO never opens. These two sandboxes drive the DEFAULT end to
 # end, through the real doctor, with no -ConfigPath at all.
 $cfgHomeJsonRoot = New-Dir (Join-Path $work 'cfg-home-json')
@@ -525,7 +549,7 @@ $results += Invoke-Case -Name 'H-path'          -EnvOverrides $envNoBridge  -Doc
 $results += Invoke-Case -Name 'I-shadowbin'     -EnvOverrides $envShadow   -DoctorArgs $healthyArgs -ExpectExit 0
 if ($livePkgOk) {
     $results += Invoke-Case -Name 'J-real-anchors' -EnvOverrides $envHappy    -DoctorArgs @('-Namespace', 'fxlive', '-Session', 'fresh', '-DataDir', $liveFixtureDir, '-ConfigPath', $onCfg, '-HealthTimeoutMs', '700') -ExpectExit 0
-} else { Skip-Case -Name 'J-real-anchors' -Reason 'no installed oh-my-openagent bundle on this host' }
+} else { Skip-Case -Name 'J-real-anchors' -Reason 'no oh-my-openagent cache on this host' }
 
 # Default config resolution, no -ConfigPath. HOME is overridden in the CHILD env
 # while USERPROFILE stays the real one, so this proves HOME takes precedence.
@@ -538,6 +562,11 @@ $results += Invoke-Case -Name 'L-home-jsonc' -EnvOverrides @{ PATH = $ownedPath;
 # reach the screen.
 $results += Invoke-Case -Name 'M-trailingcommas' -EnvOverrides $envHappy -DoctorArgs @('-Namespace', 'fxlive', '-Session', 'fresh', '-DataDir', $liveFixtureDir, '-ConfigPath', $trailingCfg, '-PackageRoot', $pkgGood) -ExpectExit 0
 $results += Invoke-Case -Name 'N-malformedsecret' -EnvOverrides $envHappy -DoctorArgs @('-Namespace', 'fxlive', '-Session', 'fresh', '-DataDir', $liveFixtureDir, '-ConfigPath', $malformedCfg, '-PackageRoot', $pkgGood) -ExpectExit 40
+$results += Invoke-Case -Name 'O-missing-backing' -EnvOverrides $envHappy -DoctorArgs ($baseArgs + @('-PackageRoot', $pkgMissing)) -ExpectExit 50
+$results += Invoke-Case -Name 'P-wrong-backing' -EnvOverrides $envHappy -DoctorArgs ($baseArgs + @('-PackageRoot', $pkgWrong)) -ExpectExit 50
+foreach ($status in @(401, 403)) {
+    $results += Invoke-Case -Name ('Q-health-' + $status) -EnvOverrides @{ PATH = $ownedPath; OPENCODE_PORT = [string]$authPorts[$status] } -DoctorArgs $healthyArgs -ExpectExit 0
+}
 
 $snapAfter = Get-ReadOnlySnapshot -ExtraDirs @($fixtureBin)
 $procAfter = Get-ProcSnapshot
@@ -590,9 +619,17 @@ Assert -Ok ($ca.Text -match 'listener_table_read_ms=\d+') -Name 'A: check 3 meas
 Assert -Ok ($ca.Text -match ('probed http://127\.0\.0\.1:' + $healthPort + '/global/health')) -Name 'A: check 3 names the endpoint it actually probed'
 Assert -Ok ($ca.Text -match 'http_status=200') -Name 'A: check 3 got a real 200 from the owned fixture'
 Assert -Ok ($ca.Text -match 'body=\[.*bridge-doctor-harness') -Name 'A: check 3 printed the REAL body the fixture served'
-Assert -Ok ($ca.Text -match 'frozen_line_anchors_resolved=11/11') -Name 'A: check 5 verified all 11 line anchors in the synthetic bundle'
+Assert -Ok ($ca.Text -match 'frozen_line_anchors_resolved=12/12') -Name 'A: check 5 verified all 12 line anchors in the synthetic runtime bundle'
+Assert -Ok ($ca.Text -match ('(?m)^ +bundle=' + [regex]::Escape($cleanBundle) + '\r?$')) -Name 'A: check 5 read the hoisted backing bundle'
 Assert -Ok ($ca.Text -match ('contract_frozen_version=' + $contractVersion)) -Name 'A: check 5 reports the frozen version'
-Assert -Ok ($ca.Text -match ('installed_version=' + $contractVersion)) -Name 'A: check 5 read the installed version from the fixture package.json'
+Assert -Ok ($ca.Text -match '(?m)^ +alias_name=oh-my-openagent\r?$') -Name 'A: check 5 read the alias manifest name'
+Assert -Ok ($ca.Text -match ('(?m)^ +alias_version=' + [regex]::Escape($contractVersion) + '\r?$')) -Name 'A: check 5 read the alias manifest version'
+Assert -Ok ($ca.Text -match ('(?m)^ +declared_dependency=oh-my-opencode@' + [regex]::Escape($contractVersion) + '\r?$')) -Name 'A: check 5 read the exact declared dependency'
+Assert -Ok ($ca.Text -match '(?m)^ +dependency_resolution=hoisted\r?$') -Name 'A: check 5 resolved the hoisted backing package'
+Assert -Ok ($ca.Text -match '(?m)^ +backing_name=oh-my-opencode\r?$') -Name 'A: check 5 read the backing manifest name'
+Assert -Ok ($ca.Text -match ('(?m)^ +backing_version=' + [regex]::Escape($contractVersion) + '\r?$')) -Name 'A: check 5 read the backing manifest version'
+Assert -Ok ($ca.Text -match ('(?m)^ +installed_version=' + [regex]::Escape($contractVersion) + '\r?$')) -Name 'A: check 5 reports the backing version as installed_version'
+Assert -Ok ($ca.Text -match 'cache_scope=cached package evidence only; this does not prove which plugin OpenCode loaded') -Name 'A: check 5 says cached evidence does not prove the loaded plugin'
 Assert -Ok ($ca.Text -match 'verdict=PASS') -Name 'A: machine-readable verdict=PASS'
 Assert -Ok (-not ($ca.Text -match '\[FAIL \]')) -Name 'A: no FAIL marker anywhere in the output'
 Assert -Ok (-not ($ca.Text -match 'another bridge bin directory')) -Name 'A: the doctor does NOT warn about a bridge bin dir when only its own bin dir is on PATH'
@@ -607,7 +644,7 @@ $cb = $byName['B-wrongversion']
 $bFail = @(Get-VerdictLines -Text $cb.Text -State 'FAIL')
 Assert -Ok ($bFail.Count -ge 1) -Name 'B: at least one FAIL line' -Detail ('fail=' + $bFail.Count)
 Assert -Ok ($bFail[0].N -eq 5) -Name 'B: the FIRST failing check is 5 (VERSION)' -Detail ('first=' + $bFail[0].N)
-Assert -Ok ($cb.Text -match 'frozen_line_anchors_resolved=11/11') -Name 'B: the anchors still resolve, so this isolates the VERSION half of check 5'
+Assert -Ok ($cb.Text -match 'frozen_line_anchors_resolved=12/12') -Name 'B: the anchors still resolve, so this isolates the VERSION half of check 5'
 Assert -Ok ($cb.Text -match 'is neither the frozen 0\.0\.1') -Name 'B: the version FAIL names the frozen version it expected'
 # THE REGRESSION THIS CASE EXISTS FOR. With the concatenation unparenthesised,
 # PowerShell passed four arguments to Write-Cause, three of them landed in $args,
@@ -625,8 +662,9 @@ $cFail = @(Get-VerdictLines -Text $cc.Text -State 'FAIL')
 Assert -Ok ($cFail.Count -ge 1) -Name 'C: at least one FAIL line' -Detail ('fail=' + $cFail.Count)
 Assert -Ok ($cFail[0].N -eq 5) -Name 'C: the FIRST failing check is 5' -Detail ('first=' + $cFail[0].N)
 Assert -Ok ($cc.Text -match 'installed_version=' + $contractVersion) -Name 'C: the version is CORRECT, so this isolates the ANCHOR half of check 5'
-Assert -Ok ($cc.Text -match 'frozen_line_anchors_resolved=10/11') -Name 'C: exactly one of eleven anchors failed to resolve'
+Assert -Ok ($cc.Text -match 'frozen_line_anchors_resolved=11/12') -Name 'C: exactly one of twelve anchors failed to resolve'
 Assert -Ok ($cc.Text -match ('line ' + $driftAnchorLine + ' drifted: expected `' + [regex]::Escape($driftAnchorText) + '`')) -Name 'C: the drift line names the line number and the expected text'
+Assert -Ok (-not ($cc.Text + $cc.Err).Contains($sentinel)) -Name 'C: the drift report withholds actual bundle text'
 Assert -Ok ($cc.Text -match 'verdict_basis=version-equality') -Name 'C: the version half PASSED and was reported as such'
 Assert -Ok (-not ($cc.Text -match '\[FAIL \] [1-4] ')) -Name 'C: no other check failed, so the drift really is isolated to check 5'
 } else { Skip-Case -Name 'C-asserts' -Reason 'case C did not run' }
@@ -641,7 +679,7 @@ Assert -Ok ($cd.Text -match '\[opencode\]\.tmux\.enabled = false') -Name 'D: it 
 Assert -Ok ($cd.Text -match ('set \[opencode\]\.tmux\.enabled = true in ' + [regex]::Escape($offCfg))) -Name 'D: the FIX line carries both the key and the path'
 Assert -Ok ($cd.Text.Contains($offCfg)) -Name 'D: output names the config FILE PATH'
 Assert -Ok (-not ($cd.Text -match '\[opencode\]\.tmux\.enabled = "false"')) -Name 'D: it is a boolean false, not the string "false"'
-Assert -Ok ($cd.Text -match 'frozen_line_anchors_resolved=11/11') -Name 'D: check 5 passed, so the exit code isolates CONFIG'
+Assert -Ok ($cd.Text -match 'frozen_line_anchors_resolved=12/12') -Name 'D: check 5 passed, so the exit code isolates CONFIG'
 } else { Skip-Case -Name 'D-asserts' -Reason 'case D did not run' }
 
 # ----------------------------------------------------- E: no health reachable
@@ -661,7 +699,7 @@ $fWarn = @(Get-WarnLines -Text $cf.Text)
 Assert -Ok ($fWarn.Count -ge 1) -Name 'F: at least one WARN line' -Detail ('warn=' + $fWarn.Count)
 Assert -Ok ($cf.Text -match 'http_status=503') -Name 'F: check 3 reports the real 503 status it received'
 Assert -Ok ($cf.Text -match 'answered HTTP 503 to /global/health') -Name 'F: it names the endpoint that answered non-ok'
-Assert -Ok ($cf.Text -match 'accepts only `response\.ok`') -Name 'F: it explains the OmO-side consequence (isServerRunning reads this as not-running)'
+Assert -Ok ($cf.Text -match 'accepts 2xx, 401, or 403') -Name 'F: it explains why a 503 is outside the OmO health gate'
 Assert -Ok ($cf.Text -match '\[PASS \] 3 OpenCode port resolution') -Name 'F: check 3 still PASSes -- it grades RESOLUTION, not health'
 Assert -Ok ($cf.Text -match 'verdict=PASS') -Name 'F: the run as a whole is PASS, with the health fault reported as a WARN'
 } else { Skip-Case -Name 'F-asserts' -Reason 'case F did not run' }
@@ -703,8 +741,8 @@ Assert -Ok ($ci.Text -match 'verdict=PASS') -Name 'I: the shadow is a WARN, neve
 if ($byName.ContainsKey('J-real-anchors')) {
 $cj = $byName['J-real-anchors']
 # Only the installed bundle proves that the contracted version's anchors resolve.
-Assert -Ok ($cj.Text -match 'frozen_line_anchors_resolved=11/11') -Name 'J: all 11 anchors resolve in the INSTALLED bundle'
-Assert -Ok ($cj.Text -match 'bundle=C:\\Users') -Name 'J: the bundle it read is the live installed one, not a synthetic fixture'
+Assert -Ok ($cj.Text -match 'frozen_line_anchors_resolved=12/12') -Name 'J: all 12 anchors resolve in the real cached bundle'
+Assert -Ok ($cj.Text -match ('(?m)^ +bundle=' + [regex]::Escape($livePkgRoot + '\') + '[^\r\n]+' + [regex]::Escape('\node_modules\oh-my-opencode\dist\index.js') + '\r?$')) -Name 'J: the bundle it read is the canonical package under the live cache root'
 Assert -Ok ($cj.Text -match ('installed_version=' + $contractVersion)) -Name 'J: the installed package.json reports the contracted version'
 Assert -Ok ($cj.Text -match ('contract_frozen_version=' + $contractVersion)) -Name 'J: the frozen default equals the installed version'
 Assert -Ok ($cj.Text -notmatch 'line \d+ drifted:') -Name 'J: not one anchor drifted'
@@ -763,6 +801,20 @@ Assert -Ok (-not ($cn.Text.Contains($sentinel))) -Name 'N: the sentinel is ABSEN
 Assert -Ok (-not ($cn.Err.Contains($sentinel))) -Name 'N: the sentinel is ABSENT from stderr'
 } else { Skip-Case -Name 'N-asserts' -Reason 'case N did not run' }
 
+# The exit assertions above also require every other check to pass (50 is last).
+$co = $byName['O-missing-backing']
+Assert -Ok ($co.Text -match ('(?m)^ +alias_manifest=' + [regex]::Escape((Join-Path $decoyAlias 'package.json')) + '\r?$')) -Name 'O: @latest stays selected even though another cache is complete'
+Assert -Ok ($co.Text -match 'frozen_line_anchors_resolved=0/12') -Name 'O: no backing means not even a clean alias-local dist can supply the anchors'
+$cp = $byName['P-wrong-backing']
+Assert -Ok ($cp.Text -match '(?m)^ +installed_version=0\.0\.2\r?$') -Name 'P: the nearer backing manifest wins over the matching hoisted one'
+Assert -Ok ($cp.Text -match 'frozen_line_anchors_resolved=12/12') -Name 'P: clean anchors do not mask a backing version mismatch'
+
+foreach ($status in @(401, 403)) {
+    $cq = $byName['Q-health-' + $status]
+    Assert -Ok ($cq.Text -match ('http_status=' + $status + ' ')) -Name ('Q: loopback fixture answered HTTP ' + $status)
+    Assert -Ok (@(Get-WarnLines -Text $cq.Text).Count -eq 0) -Name ('Q: OmO treats HTTP ' + $status + ' as reachable, so no health warning')
+}
+
 # --------------------------------------------------------------------------- global
 Sep '='
 Say 'READ-ONLY PROOF (the doctor changed nothing)'
@@ -788,7 +840,7 @@ $lostPids = @($pidsBefore | Where-Object { $pidsAfter -notcontains $_ })
 Assert -Ok ($lostPids.Count -eq 0) -Name 'no psmux/tmux process that existed before the harness is gone (nothing was killed)' -Detail ('before=' + $pidsBefore.Count + ' after=' + $pidsAfter.Count + ' lost=' + ($lostPids -join ','))
 
 Assert -Ok ($script:Skipped -le 2) -Name 'at most two cases skipped; the core cases own their fixtures and cannot skip' -Detail ('skipped=' + $script:Skipped)
-Assert -Ok ($results.Count -ge 13) -Name 'at least thirteen cases ran' -Detail ('ran=' + $results.Count)
+Assert -Ok ($results.Count -ge 16) -Name 'at least sixteen cases ran' -Detail ('ran=' + $results.Count)
 
 Sep '='
 Say ('ASSERT TOTALS: pass=' + $script:Pass + '  fail=' + $script:Fail + '  skip=' + $script:Skipped)

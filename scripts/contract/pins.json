@@ -1,7 +1,7 @@
 {
   "omo": {
-    "verifiedAgainst": "5.1.79",
-    "bundleGlob": "$HOME/.cache/opencode/packages/oh-my-openagent@latest/node_modules/oh-my-openagent/dist/index.js"
+    "verifiedAgainst": "5.1.207",
+    "bundleGlob": "$HOME/.cache/opencode/packages/oh-my-openagent@latest/node_modules/oh-my-opencode/dist/index.js"
   },
   "psmux": {
     "tag": "v3.4.0",

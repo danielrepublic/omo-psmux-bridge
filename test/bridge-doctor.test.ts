@@ -1,4 +1,4 @@
-// Regression coverage for the contracted 5.1.79 bridge-doctor anchors.
+// Regression coverage for the contracted 5.1.207 bridge-doctor anchors.
 // Both the version and the line/text pairs must match the installed bundle.
 //
 // WHAT THE PREVIOUS VERSION OF THIS FILE GOT WRONG, because it is the whole
@@ -15,7 +15,7 @@
 //   z49 default -- passes every assertion in that file, and makes the doctor's
 //   drift detector report 0/11 on a perfectly healthy contracted host. That is
 //   not a hypothetical: it is the exact failure recorded in the native
-//   baseline, where `frozen_line_anchors_resolved=0/11` and check 5 exited 50
+//   baseline, where `frozen_line_anchors_resolved=0/12` and check 5 exited 50
 //   on a machine with the right package installed.
 //
 //   So the anchors below are read OUT of the script as (Line, Text) PAIRS by a
@@ -90,20 +90,24 @@ function parseAnchors(source: string): Anchor[] {
 
 const shippedAnchors = parseAnchors(doctor);
 
-/** The 11 check-5 anchors, verified against the installed 5.1.79 dist/index.js. */
+/** The 12 check-5 anchors, verified against the 5.1.207 backing dist/index.js. */
 const EXPECTED_ANCHORS: ReadonlyArray<Anchor> = [
-  { line: 8295, text: "function isInsideTmuxEnvironment(environment) {" },
-  { line: 8335, text: "async function isServerRunning(serverUrl, options = {}) {" },
-  { line: 8347, text: 'const healthUrl = new URL("/global/health", serverUrl).toString();' },
-  { line: 8457, text: "const serverRunning = await deps.isServerRunning(serverUrl);" },
-  { line: 8462, text: "const tmux = await deps.getTmuxPath();" },
-  { line: 9132, text: "async function findVerifiedTmuxPath() {" },
-  { line: 9138, text: 'const verifyProc = spawn([path, "-V"], {' },
-  { line: 9144, text: "if (verifyExitCode !== 0) {" },
-  { line: 100265, text: "enabled: z53.boolean().default(false)," },
-  { line: 171289, text: "function resolveServerUrl(rawServerUrl, env, log) {" },
+  { line: 9594, text: "function isInsideTmuxEnvironment(environment) {" },
+  { line: 9634, text: "async function isServerRunning(serverUrl, options = {}) {" },
+  { line: 9646, text: 'const healthUrl = new URL("/global/health", serverUrl).toString();' },
   {
-    line: 171299,
+    line: 9657,
+    text: "if (response?.ok || response?.status === 401 || response?.status === 403) {",
+  },
+  { line: 9756, text: "const serverRunning = await deps.isServerRunning(serverUrl);" },
+  { line: 9761, text: "const tmux = await deps.getTmuxPath();" },
+  { line: 10431, text: "async function findVerifiedTmuxPath() {" },
+  { line: 10437, text: 'const verifyProc = spawn([path, "-V"], {' },
+  { line: 10443, text: "if (verifyExitCode !== 0) {" },
+  { line: 146896, text: "enabled: z55.boolean().default(false)," },
+  { line: 219566, text: "function resolveServerUrl(rawServerUrl, env, log) {" },
+  {
+    line: 219576,
     text: 'log("[tmux-session-manager] ctx.serverUrl has port 0; falling back. "',
   },
 ];
@@ -134,7 +138,7 @@ function diffAnchors(
 // ---------------------------------------------------------------------------
 
 describe("the anchor parser is not vacuous", () => {
-  test("it finds exactly the 11 contracted rows in the shipped script", () => {
+  test("it finds exactly the 12 contracted rows in the shipped script", () => {
     expect(shippedAnchors.length).toBe(EXPECTED_ANCHORS.length);
   });
 
@@ -283,16 +287,71 @@ describe("bridge-doctor check-5 anchors match the contract as PAIRS", () => {
     }
   });
 
+  test("no superseded 5.1.79-era anchor or citation survives", () => {
+    const staleLines = [
+      8295, 8335, 8347, 8457, 8462, 9132, 9138, 9144, 100265, 171289, 171299,
+    ];
+    const found = shippedAnchors
+      .map((a) => a.line)
+      .filter((n) => staleLines.includes(n));
+    expect({ staleAnchorLinesStillPresent: found }).toEqual({
+      staleAnchorLinesStillPresent: [],
+    });
+    for (const stale of [
+      "index.js:8295",
+      "index.js:8335-8376",
+      "index.js:8458",
+      "index.js:8463",
+      "index.js:9132-9153",
+      "index.js:171289-171312",
+      "index.js:171291",
+      "index.js:171299",
+      "index.js:96250-96266",
+      "index.js:99561-99575",
+      "index.js:100265",
+      "z53.boolean().default(false)",
+    ]) {
+      expect({ stale, found: doctor.includes(stale) }).toEqual({
+        stale,
+        found: false,
+      });
+    }
+  });
+
+  test("no superseded 5.1.203-era anchor or citation survives", () => {
+    const staleLines = [146815, 219419, 219429];
+    const found = shippedAnchors
+      .map((a) => a.line)
+      .filter((n) => staleLines.includes(n));
+    expect({ staleAnchorLinesStillPresent: found }).toEqual({
+      staleAnchorLinesStillPresent: [],
+    });
+    for (const stale of [
+      "index.js:146815",
+      "index.js:219421",
+      "index.js:219429",
+      "index.js:219419-219442",
+      "index.js:142412-142438",
+      "index.js:142541-142565",
+      "index.js:142434",
+      "index.js:142437",
+    ]) {
+      expect({ stale, found: doctor.includes(stale) }).toEqual({
+        stale,
+        found: false,
+      });
+    }
+  });
+
   test("each GATE range starts on a line the anchors actually check", () => {
     // Only the three silent-failure gate ranges are covered by the check-5
-    // anchor table. The config-resolution ranges (96250-96266, 99561-99575) are
-    // deliberately NOT anchors -- they describe which file is read, not what is
-    // at a line -- and they are verified by the isolated-home cases in
-    // scripts/windows/harness/install-config-probe.ps1 instead.
+    // anchor table. The config-resolution ranges (142493-142519, 142622-142646)
+    // are deliberately NOT anchors -- they describe which file is read, not what
+    // is at a line -- and they are verified by the isolated-home cases instead.
     const GATE_RANGES: ReadonlyArray<readonly [string, number]> = [
-      ["9132-9153", 9132],
-      ["8335-8376", 8335],
-      ["171289-171312", 171289],
+      ["10431-10452", 10431],
+      ["9634-9675", 9634],
+      ["219566-219589", 219566],
     ];
     for (const [span, start] of GATE_RANGES) {
       expect({
@@ -303,7 +362,7 @@ describe("bridge-doctor check-5 anchors match the contract as PAIRS", () => {
     }
 
     // And the config ranges are cited without being passed off as anchors.
-    for (const span of ["96250-96266", "99561-99575"]) {
+    for (const span of ["142493-142519", "142622-142646"]) {
       expect({
         span,
         cited: doctor.includes(`index.js:${span}`),
@@ -324,8 +383,9 @@ describe("bridge-doctor frozen version", () => {
   test("the pin this file reads is the one the contract checker reads", () => {
     // If pins.json ever stops carrying omo.verifiedAgainst, this file would
     // silently start comparing against `undefined`.
-    expect(pins.omo.verifiedAgainst).toBe("5.1.79");
+    expect(pins.omo.verifiedAgainst).toBe("5.1.207");
     expect(pins.omo.bundleGlob).toContain("oh-my-openagent");
+    expect(pins.omo.bundleGlob).toContain("oh-my-opencode/dist/index.js");
   });
 
   test("equivalent set no longer cites never-installed 5.1.17", () => {
@@ -426,6 +486,44 @@ describe("bridge-doctor check 5 can be pointed at a scratch package tree", () =>
     );
     expect(doctor).not.toContain("if ($PackageRoot -ne '') { $anchorHits = $anchors.Count }");
   });
+
+  test("check 5 resolves the backing oh-my-opencode package instead of the alias dist", () => {
+    expect(doctor).toContain("$nestedBacking = Join-Path $aliasDir 'node_modules\\oh-my-opencode'");
+    expect(doctor).toContain("$aliasModulesDir = Split-Path $aliasDir -Parent");
+    expect(doctor).toContain("$hoistedBacking = Join-Path $aliasModulesDir 'oh-my-opencode'");
+    expect(doctor).toContain("$backingChoice = 'hoisted'");
+    expect(doctor).not.toContain("Test-Path -LiteralPath $nestedBacking -PathType Container");
+    expect(doctor).not.toContain("Test-Path -LiteralPath $hoistedBacking -PathType Container");
+    expect(doctor).toContain("$indexPath = Join-Path $backingDir 'dist\\index.js'");
+    expect(doctor).toContain("$installedVersion = $backingVersion");
+    expect(doctor).not.toContain("$indexPath = Join-Path (Split-Path $pkgPath -Parent) 'dist\\index.js'");
+    expect(doctor).toContain("$declaredDependency = Get-OmoDependencySpec -Manifest $selectedAliasManifest");
+    expect(doctor).toContain("alias_manifest=");
+    expect(doctor).toContain("declared_dependency=");
+    expect(doctor).toContain("dependency_resolution=");
+    expect(doctor).toContain("cache_scope=cached package evidence only; this does not prove which plugin OpenCode loaded");
+  });
+
+  test("check 5 rejects missing or mismatched split manifests and redacts drifted lines", () => {
+    expect(doctor).toContain("selected alias manifest name is");
+    expect(doctor).toContain("backing manifest name is");
+    expect(doctor).toContain("alias manifest does not declare dependencies[\"oh-my-opencode\"]");
+    expect(doctor).toContain("does not match backing version");
+    expect(doctor).toContain("drifted: expected `' + $a.Text + '`')");
+    expect(doctor).not.toContain("drifted: expected `' + $a.Text + '`, found `");
+    expect(doctor).toContain("frozen_line_anchors_resolved=0/' + $anchors.Count");
+  });
+});
+
+describe("bridge-doctor check 3 matches the 5.1.207 health gate", () => {
+  test("accepts 2xx, 401, and 403 without changing the resolution verdict", () => {
+    expect(doctor).toContain(
+      "($healthStatus -ge 200 -and $healthStatus -lt 300) -or $healthStatus -eq 401 -or $healthStatus -eq 403",
+    );
+    expect(doctor).toContain("accepts 2xx, 401, or 403");
+    expect(doctor).not.toContain("accepts only `response.ok`");
+    expect(doctor).toContain("index.js:219568");
+  });
 });
 
 describe("bridge-doctor launcher", () => {
@@ -492,6 +590,19 @@ describe("doctor harness JSONC regression cases", () => {
     expect(harness).toContain("N-malformedsecret");
     expect(harness).toContain("fixtures\\omo-tmux-on-trailing-commas.jsonc");
     expect(harness).toContain("HARNESS-SENTINEL-");
+  });
+
+  test("split-package and auth-challenge cases exist", () => {
+    expect(harness).toContain("New-SyntheticAlias");
+    expect(harness).toContain("oh-my-opencode\\dist\\index.js");
+    expect(harness).toContain("O-missing-backing");
+    expect(harness).toContain("P-wrong-backing");
+    expect(harness).toContain("Q-health-");
+    expect(harness).toContain("frozen_line_anchors_resolved=0/12");
+    expect(harness).toContain("frozen_line_anchors_resolved=11/12");
+    expect(harness).toContain("installed_version=0\\.0\\.2");
+    expect(harness).not.toContain("frozen_line_anchors_resolved=11/11");
+    expect(harness).not.toContain("accepts only `response.ok`");
   });
 
   test("case N asserts the sentinel is absent from both streams", () => {

@@ -108,7 +108,8 @@ jobs:
           esac
           echo "pin wants ${version}; package root ${target}"
           mkdir -p "$target"
-          tarball="$(npm view "oh-my-openagent@${version}" dist.tarball)"
+          pkg_name="$(basename "$(dirname "$(dirname "$resolved")")")"
+          tarball="$(npm view "${pkg_name}@${version}" dist.tarball)"
           curl --silent --show-error --location "$tarball" \
             | tar -xz -C "$target" --strip-components=1
           # Assert the bundle the citations actually resolve against. Checking
@@ -123,7 +124,7 @@ jobs:
             echo "::error title=bundle-pin-mismatch::pin says ${version} but the tarball contains ${installed}"
             exit 1
           fi
-          echo "installed oh-my-openagent@${installed}; bundle present"
+          echo "installed ${pkg_name}@${installed}; bundle present"
 
       - name: Verify every citation
         # Runs once. `tee` inside `if` swallows the exit code without

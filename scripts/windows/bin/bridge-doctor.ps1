@@ -4,23 +4,24 @@
     failure is responsible for a subagent pane that never appears.
 
 .DESCRIPTION
-    When OmO spawns a subagent pane on Windows, exactly three mechanisms make
-    it vanish with no error at all:
+    When OmO spawns a subagent pane on Windows, these are common reasons it
+    vanishes with no user-visible error. Citations refer to the runtime
+    oh-my-opencode/dist/index.js, not the oh-my-openagent alias:
 
-      GATE 1  PATH   `findVerifiedTmuxPath` (omo dist/index.js:9132-9153) resolves
-                      the literal name `tmux` and requires `-V` to exit 0. If the
-                      real psmux `tmux.exe` wins PATH resolution the bridge is
-                      never used; if the bridge bin directory is absent the gate
-                      logs "[spawnTmuxPane] SKIP: tmux not found" (index.js:8463).
-      GATE 3  PORT   `isServerRunning` (index.js:8335-8376) fetches
-                      `GET /global/health` and treats anything that is not `ok` as
-                      "not running", logging "[spawnTmuxPane] SKIP: server not
-                      running" (index.js:8458). `resolveServerUrl`
-                      (index.js:171289-171312) falls back to `http://localhost:4096`
-                      when OPENCODE_PORT is unset and the host server URL carries
-                      port 0.
+      GATE 1  PATH   `findVerifiedTmuxPath` (index.js:10431-10452) resolves
+                       the literal name `tmux` and requires `-V` to exit 0. If the
+                       real psmux `tmux.exe` wins PATH resolution the bridge is
+                       never used; if the bridge bin directory is absent the gate
+                       can log "[spawnTmuxPane] SKIP: tmux not found" (index.js:9763).
+      GATE 3  PORT   For a fresh probe, `isServerRunning` (index.js:9634-9675)
+                       accepts 2xx, 401, and 403 from `GET /global/health`.
+                       A failed check logs "[spawnTmuxPane] SKIP: server not
+                       running" (index.js:9758). `resolveServerUrl`
+             (index.js:219566-219589) uses `http://localhost:4096` when
+                       the host URL is absent, invalid or has port 0 and
+                       OPENCODE_PORT does not supply a usable fallback port.
       GATE 0  CONFIG `[opencode].tmux.enabled` defaults to FALSE
-                      (index.js:100265), which is why a stock Windows OmO produces
+             (index.js:146896), which is why a stock Windows OmO produces
                       zero panes and no error.
       GATE 2  STALE  a psmux server is long-lived and its panes inherit ITS
                       environment; the client-side attach never transmits one. A
@@ -60,19 +61,15 @@
     %USERPROFILE%\.psmux.
 
 .PARAMETER ConfigPath
-    OmO config. Defaults to %USERPROFILE%\.omo\omo.jsonc. Exists so the config
-    check can be pointed at a scratch copy without touching the live file.
+    OmO config. Defaults to omo.jsonc (or omo.json) under .omo in HOME or
+    USERPROFILE. Use this override for a non-default location or a scratch copy.
 
 .PARAMETER PackageRoot
-    Directory holding the installed OmO packages, i.e. the parent of
+    Directory holding the cached OmO packages, i.e. the parent of
     `oh-my-openagent@latest`. Defaults to %USERPROFILE%\.cache\opencode\packages.
-    Same rationale as -ConfigPath: the version/anchor check is the one place the
-    doctor reads someone else's installed state, so it needs a way to be pointed at
-    a scratch tree. The check only ever READS this path -- it resolves a
-    package.json and streams a handful of numbered lines out of dist\index.js.
-    Overriding it changes which bundle the anchors are re-verified against; it
-    cannot make a drifted bundle pass, because the anchors are compared to the
-    bytes actually found at the cited line numbers.
+    Selects a cached alias and verifies both manifests and numbered lines in
+    the backing oh-my-opencode\dist\index.js. A scratch tree must satisfy the
+    same checks. This does not determine which plugin OpenCode loaded.
 
 .PARAMETER ExpectedShimSha256
     sha256 the installed shim is expected to carry. A mismatch is reported as a
@@ -80,15 +77,13 @@
     is expected to move.
 
 .PARAMETER FrozenOmoVersion
-    The version CONTRACT.md is frozen against. Reported on every run. This is
-    5.1.79. CONTRACT.md section 0.1 states 5.1.17 "is not installed and must
-    never be cited"; see check 5 for why the version-string comparison alone is
-    insufficient and the line-anchor check is the load-bearing guard.
+    The version CONTRACT.md is frozen against. Reported on every run. Check 5
+    also requires the cached runtime to match all source anchors.
 
 .PARAMETER KnownEquivalentOmoVersions
     Versions whose cited line numbers this repo has verified to be identical.
-    A version in this set satisfies the version half of check 5 ONLY together
-    with a clean line-anchor run.
+    An equivalent version still requires matching manifests and a clean
+    line-anchor run.
 
 .PARAMETER HealthTimeoutMs
     Per-probe HTTP timeout. Kept small: the whole run must stay under 10 s.
@@ -101,7 +96,7 @@
         20  check 2 failed: STALE-SERVER (heuristic)
         30  check 3 failed: no OpenCode port resolution
         40  check 4 failed: [opencode].tmux.enabled is not true
-        50  check 5 failed: installed OmO package drifted off the frozen version
+        50  check 5 failed: cached OmO manifests or source anchors did not match
       When more than one check fails, the LOWEST code is returned (the codes are
       assigned in report order, so the lowest code IS the first fault) and every
       failure is still printed.
@@ -124,7 +119,7 @@ param(
     [string] $ConfigPath,
     [string] $PackageRoot,
     [string] $ExpectedShimSha256 = '9EA5E733FD78F4EA966A85A5CF062D1113C644FEFF80AD3B3084574c2BA2A858',
-    [string] $FrozenOmoVersion = '5.1.79',
+    [string] $FrozenOmoVersion = '5.1.207',
     [string[]] $KnownEquivalentOmoVersions = @(),
     [int]    $HealthTimeoutMs = 2000
 )
@@ -217,32 +212,43 @@ function Get-Sha256 {
     return [string]$h.Hash
 }
 
-# The OmO user config file, resolved the way the INSTALLED bundle resolves it.
-#
-# This used to be a hardcoded %USERPROFILE%\.omo\omo.jsonc, which is wrong in two
-# ways that both produce a confidently incorrect check 4:
-#
-#   * OmO reads `env.HOME ?? env.USERPROFILE ?? process.cwd()`. With HOME set --
-#     git-bash, WSL, a CI runner, any child process that exports it -- the doctor
-#     was reading a file OmO never opens.
-#   * OmO accepts omo.json when omo.jsonc is absent. A user who has only
-#     omo.json was told their config was missing, and the "it defaults to false"
-#     advice was attached to a path that does not exist.
-#
-# index.js:96250  function resolveHomeDir(env = process.env) {
-# index.js:96251    const homeDir = env.HOME ?? env.USERPROFILE ?? process.cwd();
-# index.js:96260  function detectUserOmoJsonPath(env, fileSystem) {
-# index.js:96262    const jsoncPath = join35(configDir, "omo.jsonc");
-# index.js:96263    if (fileSystem.existsSync(jsoncPath))
-# index.js:96264      return jsoncPath;
-# index.js:96265    const jsonPath = join35(configDir, "omo.json");
-# index.js:96266    return fileSystem.existsSync(jsonPath) ? jsonPath : jsoncPath;
-#
-# `join35` is node's `path.join` under the bundle's own import alias. The alias
-# suffix is a bundler artefact (a name collision renumbered it at 5.1.40), so it
-# carries no meaning; it is quoted as the bundle actually spells it, because a
-# quote that silently differs from the cited line is worse than a quote that
-# looks odd.
+function Read-JsonObject {
+    param([string] $Path)
+    try {
+        if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $null }
+        $raw = [System.IO.File]::ReadAllText($Path)
+        $obj = $raw | ConvertFrom-Json -ErrorAction Stop
+        return $obj
+    } catch {
+        return $null
+    }
+}
+
+function Get-JsonProperty {
+    param($Object, [string] $Name)
+    if ($null -eq $Object) { return $null }
+    $p = $Object.PSObject.Properties[$Name]
+    if ($null -eq $p) { return $null }
+    return $p.Value
+}
+
+function Get-JsonStringProperty {
+    param($Object, [string] $Name)
+    $v = Get-JsonProperty -Object $Object -Name $Name
+    if ($null -eq $v) { return '' }
+    return [string]$v
+}
+
+function Get-OmoDependencySpec {
+    param($Manifest)
+    $deps = Get-JsonProperty -Object $Manifest -Name 'dependencies'
+    if ($null -eq $deps) { return '' }
+    return (Get-JsonStringProperty -Object $deps -Name 'oh-my-opencode')
+}
+
+# Default user file only: HOME ?? USERPROFILE ?? cwd (index.js:142493-142496),
+# then omo.jsonc before omo.json (index.js:142512-142519). OmO can override its
+# user directory (index.js:142497-142511); the doctor takes -ConfigPath instead.
 #
 # `??` is NULL coalescing, not truthiness: an EMPTY HOME still wins over
 # USERPROFILE. A -not [string]::IsNullOrEmpty test would silently diverge here,
@@ -260,12 +266,12 @@ function Resolve-OmoUserConfigPath {
     $rule = ''
     $chosen = $jsoncPath
     if ($jsoncExists) {
-        $rule = 'omo.jsonc exists (index.js:96263)'
+        $rule = 'omo.jsonc exists (index.js:142515)'
     } elseif ($jsonExists) {
-        $rule = 'omo.jsonc absent, omo.json exists (index.js:96266)'
+        $rule = 'omo.jsonc absent, omo.json exists (index.js:142518)'
         $chosen = $jsonPath
     } else {
-        $rule = 'neither file exists; reporting the path OmO expects (index.js:96266)'
+        $rule = 'neither file exists; reporting the default path (index.js:142518)'
     }
     return [pscustomobject]@{ Path = $chosen; Rule = $rule; Home = $homeDir; Dir = $configDir }
 }
@@ -760,11 +766,11 @@ if ($envPortRaw -match '^[0-9]{1,5}$') {
     $n = [int]$envPortRaw
     if ($n -ge 1 -and $n -le 65535) { $envPort = $n; $envPortValid = $true }
 }
-# omo dist/index.js:171291 -- `configuredPort ? Number(configuredPort) : 4096`.
+# omo dist/index.js:219568 -- `configuredPort ? Number(configuredPort) : 4096`.
 $FallbackPort = 4096
 Write-Line -Text ('OPENCODE_PORT=' + $(if ($envPortValid) { [string]$envPort } elseif ([string]::IsNullOrEmpty($envPortRaw)) { '<unset>' } else { '<' + (As-AsciiLine $envPortRaw -Max 40) + '> (not a usable port)' }))
 Write-Line -Text ('OPENCODE_SERVER=' + (Get-SafeUrlShape $env:OPENCODE_SERVER) + '  (query/fragment/userinfo withheld)')
-Write-Line -Text ('fallback_port_used_by_omo=' + $FallbackPort + ' (index.js:171291, when OPENCODE_PORT is unset)')
+Write-Line -Text ('fallback_port_used_by_omo=' + $FallbackPort + ' (index.js:219568, when OPENCODE_PORT is unset)')
 
 # Only ports the OS says are LISTENING are probed. This host DROPS a connect to a
 # closed loopback port instead of refusing it, so a blind probe of a dead port
@@ -793,7 +799,7 @@ if ($probePort -gt 0) {
     $health = Invoke-RawHttpGet -Host_ '127.0.0.1' -Port $probePort -Path '/global/health' -TimeoutMs $HealthTimeoutMs
     $healthStatus = $health.Status
     $healthError = $health.Error
-    if ($healthStatus -ge 200 -and $healthStatus -lt 300) { $healthOk = $true }
+    if (($healthStatus -ge 200 -and $healthStatus -lt 300) -or $healthStatus -eq 401 -or $healthStatus -eq 403) { $healthOk = $true }
     Write-Line -Text ('probed http://127.0.0.1:' + $probePort + '/global/health  (' + $probeLabel + ')')
     Write-Line -Text ('  http_status=' + $(if ($healthStatus -gt 0) { [string]$healthStatus } else { 'none' }) + '  transport=' + $(if ($healthError -eq '') { 'ok' } else { $healthError }))
     if ($health.Body -ne '') { Write-Line -Text ('  body=[' + $health.Body + ']') }
@@ -805,9 +811,9 @@ if ($probePort -gt 0) {
     }
     if (-not $healthOk -and $healthStatus -gt 0) {
         Write-Warn  -Text ('the OpenCode server on ' + $probePort + ' answered HTTP ' + $healthStatus + ' to /global/health')
-        Write-Cause -Text 'omo isServerRunning (index.js:8335-8376) accepts only `response.ok`, so a'
-        Write-Cause -Text 'non-2xx reads as "not running" and every pane is skipped with'
-        Write-Cause -Text '"[spawnTmuxPane] SKIP: server not running" (index.js:8458).'
+        Write-Cause -Text 'omo isServerRunning (index.js:9634-9675) accepts 2xx, 401, or 403, so this'
+        Write-Cause -Text 'status reads as "not running" and every pane is skipped with'
+        Write-Cause -Text '"[spawnTmuxPane] SKIP: server not running" (index.js:9758).'
         Write-Warn  -Text 'this is a property of the OpenCode server build, separate from port'
         Write-Warn  -Text 'resolution; it is reported, and it does not change this check verdict.'
     }
@@ -839,7 +845,7 @@ if ($check3Ok) {
     Write-Cause -Text 'and skip every pane with no user-visible error.'
     Write-Fix   -Text 'start the server with an explicit port and export it for the same shell:'
     Write-Fix   -Text '  set OPENCODE_PORT=<n>   then   opencode --port <n>'
-    Write-Fix   -Text 'opencode prints this remedy itself (index.js:171299, issue #3963).'
+    Write-Fix   -Text 'opencode prints this remedy itself (index.js:219576, issue #3963).'
     Write-Line -Text ''
     Add-Failure -CheckNumber 3 -Code 30
 }
@@ -850,9 +856,9 @@ if ($check3Ok) {
 Write-Verdict '....' 4 'OmO config [opencode].tmux.enabled'
 Write-Line -Text ('config=' + $ConfigPath + '  exists=' + (Test-Path -LiteralPath $ConfigPath -PathType Leaf))
 Write-Line -Text ('config_path_rule=' + $(if ($omoConfigDefault.Path -ceq $ConfigPath) { $omoConfigDefault.Rule } else { 'explicit -ConfigPath (caller override; resolution rule not applied)' }))
-Write-Line -Text ('config_home=' + $omoConfigDefault.Home + '  config_dir=' + $omoConfigDefault.Dir + '  (index.js:96250-96266)')
+Write-Line -Text ('config_home=' + $omoConfigDefault.Home + '  config_dir=' + $omoConfigDefault.Dir + '  (index.js:142493-142519)')
 Write-Note  -Text 'this is the ONE SELECTED user file. OmO also merges project layers and a'
-Write-Note  -Text 'profile block (index.js:99561-99575), so a project .omo\omo.jsonc can set'
+Write-Note  -Text 'profile block (index.js:142622-142646), so a project .omo\omo.jsonc can set'
 Write-Note  -Text 'tmux.enabled true while this file says false. PASS/FAIL here is about'
 Write-Note  -Text 'this file only.'
 $configKey = '[opencode].tmux.enabled'
@@ -923,7 +929,7 @@ if ($configOk) {
 } else {
     Write-Verdict 'FAIL ' 4 'OmO config [opencode].tmux.enabled'
     Write-Cause -Text ('key ' + $configKey + ' is not true (state: ' + $configState + ') in ' + $ConfigPath)
-    Write-Cause -Text 'omo reads [opencode].tmux.enabled with default(false) (index.js:100265), so a'
+    Write-Cause -Text 'omo reads [opencode].tmux.enabled with default(false) (index.js:146896), so a'
     Write-Cause -Text 'false value is not an error -- it silently produces zero panes.'
     Write-Fix   -Text ('set ' + $configKey + ' = true in ' + $ConfigPath)
     Write-Fix   -Text 'this doctor does not edit the config for you, on purpose.'
@@ -932,11 +938,13 @@ if ($configOk) {
 }
 
 # =========================================================================== CHECK 5
-# Does the installed OmO package still match the contract's frozen version?
+# Does the selected cached OmO alias resolve a matching backing runtime whose
+# manifest and source bundle still match the contract?
 #
-# The drift detector that does NOT trust the version string: the contract's cited
-# line numbers must still resolve, in the INSTALLED bundle, to the same
-# constructs. That is the load-bearing half of this check.
+# `oh-my-openagent` is a wrapper. Its package.json version is not the runtime
+# version, and a dist/index.js beside the wrapper is not the runtime bundle.
+# Resolve the declared `oh-my-opencode` dependency nearest-first, verify both
+# manifests, then check the cited lines in the backing dist/index.js.
 #
 # Stored as an ARRAY OF OBJECTS, not an [ordered] dictionary. `$od[8234]` on an
 # OrderedDictionary is the POSITIONAL indexer, so an out-of-range line number
@@ -947,11 +955,15 @@ if ($configOk) {
 Write-Verdict '....' 5 'OmO package version drift'
 Write-Line -Text ('contract_frozen_version=' + $FrozenOmoVersion + '  (CONTRACT.md section 0.1)')
 Write-Line -Text ('known_equivalent_versions=' + ($KnownEquivalentOmoVersions -join ',') + '  (same line numbers verified)')
+Write-Line -Text 'cache_scope=cached package evidence only; this does not prove which plugin OpenCode loaded'
 
 $pkgRoot = $PackageRoot
 if ([string]::IsNullOrEmpty($pkgRoot)) { $pkgRoot = Join-Path $env:USERPROFILE '.cache\opencode\packages' }
 $pkgPath = ''
+$aliasName = ''
+$aliasVersion = ''
 $installedVersion = ''
+$selectedAliasManifest = $null
 $candidates = @()
 $latestPkg = Join-Path $pkgRoot 'oh-my-openagent@latest\node_modules\oh-my-openagent\package.json'
 if (Test-Path -LiteralPath $latestPkg) { $candidates += $latestPkg }
@@ -968,33 +980,86 @@ if (Test-Path -LiteralPath $pkgRoot) {
 $seen = @{}
 $candidates = @($candidates | Where-Object { $k = (Get-NormalizedPath $_); if ($seen.ContainsKey($k)) { $false } else { $seen[$k] = $true; $true } })
 foreach ($p in $candidates) {
-    $v = ''
-    try {
-        $j = [System.IO.File]::ReadAllText($p) | ConvertFrom-Json -ErrorAction Stop
-        if ($null -ne $j.PSObject.Properties['version']) { $v = [string]$j.version }
-    } catch { }
-    Write-Line -Text ('candidate=' + $p + '  version=' + $(if ($v -ne '') { $v } else { '<unreadable>' }))
-    if ($pkgPath -eq '' -and $v -ne '') { $pkgPath = $p; $installedVersion = $v }
+    $j = Read-JsonObject -Path $p
+    $v = Get-JsonStringProperty -Object $j -Name 'version'
+    Write-Line -Text ('candidate=' + $p + '  version=' + $(if ($v -ne '') { As-AsciiLine -Text $v -Max 80 } else { '<unreadable>' }))
+    if ($pkgPath -eq '' -and $v -ne '') {
+        $pkgPath = $p
+        $selectedAliasManifest = $j
+        $aliasName = Get-JsonStringProperty -Object $j -Name 'name'
+        $aliasVersion = $v
+    }
 }
 
+$declaredDependency = ''
+if ($null -ne $selectedAliasManifest) { $declaredDependency = Get-OmoDependencySpec -Manifest $selectedAliasManifest }
+$aliasDir = ''
+$backingChoice = 'NOT-FOUND'
+$backingDir = ''
+if ($pkgPath -ne '') {
+    $aliasDir = Split-Path $pkgPath -Parent
+    $nestedBacking = Join-Path $aliasDir 'node_modules\oh-my-opencode'
+    if (Test-Path -LiteralPath $nestedBacking) {
+        $backingDir = $nestedBacking
+        $backingChoice = 'nested'
+    } else {
+        $aliasModulesDir = Split-Path $aliasDir -Parent
+        if (-not [string]::IsNullOrEmpty($aliasModulesDir)) {
+            $hoistedBacking = Join-Path $aliasModulesDir 'oh-my-opencode'
+            if (Test-Path -LiteralPath $hoistedBacking) {
+                $backingDir = $hoistedBacking
+                $backingChoice = 'hoisted'
+            }
+        }
+    }
+}
+
+$backingManifestPath = ''
+$backingManifest = $null
+$backingName = ''
+$backingVersion = ''
+if ($backingDir -ne '') {
+    $backingManifestPath = Join-Path $backingDir 'package.json'
+    if (Test-Path -LiteralPath $backingManifestPath -PathType Leaf) {
+        $backingManifest = Read-JsonObject -Path $backingManifestPath
+        if ($null -ne $backingManifest) {
+            $backingName = Get-JsonStringProperty -Object $backingManifest -Name 'name'
+            $backingVersion = Get-JsonStringProperty -Object $backingManifest -Name 'version'
+        }
+    }
+}
+$installedVersion = $backingVersion
+
+Write-Line -Text ('alias_manifest=' + $(if ($pkgPath -ne '') { $pkgPath } else { 'NOT-FOUND -- no readable cached alias package.json' }))
+Write-Line -Text ('alias_name=' + $(if ($aliasName -ne '') { As-AsciiLine -Text $aliasName -Max 80 } else { '<not found>' }))
+Write-Line -Text ('alias_version=' + $(if ($aliasVersion -ne '') { As-AsciiLine -Text $aliasVersion -Max 80 } else { '<not found>' }))
+Write-Line -Text ('declared_dependency=' + $(if ($declaredDependency -ne '') { 'oh-my-opencode@' + (As-AsciiLine -Text $declaredDependency -Max 80) } else { '<missing>' }))
+Write-Line -Text ('dependency_resolution=' + $backingChoice)
+if ($backingDir -ne '') { Write-Line -Text ('backing_dir=' + $backingDir) }
+Write-Line -Text ('backing_manifest=' + $(if ($backingManifestPath -ne '') { $backingManifestPath } else { 'NOT-FOUND' }))
+Write-Line -Text ('backing_name=' + $(if ($backingName -ne '') { As-AsciiLine -Text $backingName -Max 80 } else { '<not found>' }))
+Write-Line -Text ('backing_version=' + $(if ($backingVersion -ne '') { As-AsciiLine -Text $backingVersion -Max 80 } else { '<not found>' }))
+Write-Line -Text ('installed_version=' + $(if ($installedVersion -ne '') { As-AsciiLine -Text $installedVersion -Max 80 } else { '<not found>' }))
+
 $anchors = @(
-    [pscustomobject]@{ Line = 8295;  Text = 'function isInsideTmuxEnvironment(environment) {' }
-    [pscustomobject]@{ Line = 8335;  Text = 'async function isServerRunning(serverUrl, options = {}) {' }
-    [pscustomobject]@{ Line = 8347;  Text = 'const healthUrl = new URL("/global/health", serverUrl).toString();' }
-    [pscustomobject]@{ Line = 8457;  Text = 'const serverRunning = await deps.isServerRunning(serverUrl);' }
-    [pscustomobject]@{ Line = 8462;  Text = 'const tmux = await deps.getTmuxPath();' }
-    [pscustomobject]@{ Line = 9132;  Text = 'async function findVerifiedTmuxPath() {' }
-    [pscustomobject]@{ Line = 9138;  Text = 'const verifyProc = spawn([path, "-V"], {' }
-    [pscustomobject]@{ Line = 9144;  Text = 'if (verifyExitCode !== 0) {' }
-    [pscustomobject]@{ Line = 100265; Text = 'enabled: z53.boolean().default(false),' }
-    [pscustomobject]@{ Line = 171289; Text = 'function resolveServerUrl(rawServerUrl, env, log) {' }
-    [pscustomobject]@{ Line = 171299; Text = 'log("[tmux-session-manager] ctx.serverUrl has port 0; falling back. "' }
+    [pscustomobject]@{ Line = 9594;   Text = 'function isInsideTmuxEnvironment(environment) {' }
+    [pscustomobject]@{ Line = 9634;   Text = 'async function isServerRunning(serverUrl, options = {}) {' }
+    [pscustomobject]@{ Line = 9646;   Text = 'const healthUrl = new URL("/global/health", serverUrl).toString();' }
+    [pscustomobject]@{ Line = 9657;   Text = 'if (response?.ok || response?.status === 401 || response?.status === 403) {' }
+    [pscustomobject]@{ Line = 9756;   Text = 'const serverRunning = await deps.isServerRunning(serverUrl);' }
+    [pscustomobject]@{ Line = 9761;   Text = 'const tmux = await deps.getTmuxPath();' }
+    [pscustomobject]@{ Line = 10431;  Text = 'async function findVerifiedTmuxPath() {' }
+    [pscustomobject]@{ Line = 10437;  Text = 'const verifyProc = spawn([path, "-V"], {' }
+    [pscustomobject]@{ Line = 10443;  Text = 'if (verifyExitCode !== 0) {' }
+    [pscustomobject]@{ Line = 146896; Text = 'enabled: z55.boolean().default(false),' }
+    [pscustomobject]@{ Line = 219566; Text = 'function resolveServerUrl(rawServerUrl, env, log) {' }
+    [pscustomobject]@{ Line = 219576; Text = 'log("[tmux-session-manager] ctx.serverUrl has port 0; falling back. "' }
 )
 $indexPath = ''
-if ($pkgPath -ne '') { $indexPath = Join-Path (Split-Path $pkgPath -Parent) 'dist\index.js' }
+if ($backingDir -ne '') { $indexPath = Join-Path $backingDir 'dist\index.js' }
 $driftLines = @()
 $anchorHits = 0
-if ($indexPath -ne '' -and (Test-Path -LiteralPath $indexPath)) {
+if ($indexPath -ne '' -and (Test-Path -LiteralPath $indexPath -PathType Leaf)) {
     Write-Line -Text ('bundle=' + $indexPath)
     $want = @($anchors | ForEach-Object { [int]$_.Line })
     $got = Get-SelectedLines -Path $indexPath -Wanted $want
@@ -1012,13 +1077,54 @@ if ($indexPath -ne '' -and (Test-Path -LiteralPath $indexPath)) {
             $anchorHits++
             Write-Line -Text ('  anchor_ok  L' + $n + ': ' + $a.Text)
         } else {
-            $driftLines += ('line ' + $n + ' drifted: expected `' + $a.Text + '`, found `' + (As-AsciiLine -Text $got[$n] -Max 90) + '`')
+            # Never echo the actual bundle line: a drifted line can contain
+            # configuration or other content that should not reach the report.
+            $driftLines += ('line ' + $n + ' drifted: expected `' + $a.Text + '`')
         }
     }
     Write-Line -Text ('frozen_line_anchors_resolved=' + $anchorHits + '/' + $anchors.Count)
 } else {
     Write-Line -Text 'bundle=NOT-FOUND -- line-number drift cannot be checked'
-    $driftLines += 'the OmO dist bundle was not found at ' + $indexPath
+    if ($indexPath -ne '') { Write-Line -Text ('backing_bundle_expected=' + $indexPath) }
+    Write-Line -Text ('frozen_line_anchors_resolved=0/' + $anchors.Count)
+    if ($indexPath -ne '') { $driftLines += ('the OmO runtime bundle was not found at ' + $indexPath) }
+    else { $driftLines += 'no backing oh-my-opencode package was resolved, so the runtime bundle cannot be checked' }
+}
+
+$manifestProblems = @()
+if ($pkgPath -ne '') {
+    if ($aliasName -cne 'oh-my-openagent') {
+        $manifestProblems += ('selected alias manifest name is `' + (As-AsciiLine -Text $aliasName -Max 80) + '` (expected `oh-my-openagent`)')
+    }
+    if ($backingDir -eq '') {
+        $manifestProblems += 'no backing oh-my-opencode package directory was found for the selected alias'
+    } else {
+        if (-not (Test-Path -LiteralPath $backingManifestPath -PathType Leaf)) {
+            $manifestProblems += ('backing manifest is missing at ' + $backingManifestPath)
+        } elseif ($null -eq $backingManifest) {
+            $manifestProblems += ('backing manifest is unreadable JSON at ' + $backingManifestPath)
+        } else {
+            if ($backingName -cne 'oh-my-opencode') {
+                $manifestProblems += ('backing manifest name is `' + (As-AsciiLine -Text $backingName -Max 80) + '` (expected `oh-my-opencode`)')
+            }
+            if ($backingVersion -eq '') {
+                $manifestProblems += ('backing manifest version is missing at ' + $backingManifestPath)
+            }
+        }
+    }
+    if ($declaredDependency -eq '') {
+        $manifestProblems += 'alias manifest does not declare dependencies["oh-my-opencode"]'
+    } else {
+        if ($declaredDependency -cne $aliasVersion) {
+            $manifestProblems += ('alias manifest declares oh-my-opencode@' + (As-AsciiLine -Text $declaredDependency -Max 80) + ', not the exact alias version ' + (As-AsciiLine -Text $aliasVersion -Max 80))
+        }
+        if ($installedVersion -ne '' -and $declaredDependency -cne $installedVersion) {
+            $manifestProblems += ('declared dependency oh-my-opencode@' + (As-AsciiLine -Text $declaredDependency -Max 80) + ' does not match backing version ' + (As-AsciiLine -Text $installedVersion -Max 80))
+        }
+    }
+    if ($aliasVersion -ne '' -and $installedVersion -ne '' -and $aliasVersion -cne $installedVersion) {
+        $manifestProblems += ('alias version ' + (As-AsciiLine -Text $aliasVersion -Max 80) + ' does not match backing version ' + (As-AsciiLine -Text $installedVersion -Max 80))
+    }
 }
 
 $versionKnown = $false
@@ -1034,36 +1140,41 @@ if ($installedVersion -ne '') {
         $versionBasis = 'version-outside-known-set'
     }
 }
-Write-Line -Text ('installed_version=' + $(if ($installedVersion -ne '') { $installedVersion } else { '<not found>' }))
 Write-Line -Text ('verdict_basis=' + $versionBasis)
-if ($installedVersion -ne '' -and $versionKnown -and $installedVersion -ne $FrozenOmoVersion) {
+if ($manifestProblems.Count -eq 0 -and $driftLines.Count -eq 0 -and $installedVersion -ne '' -and $versionKnown -and $installedVersion -ne $FrozenOmoVersion) {
     Write-Note  -Text ('installed ' + $installedVersion + ' is NOT the version CONTRACT.md freezes (' + $FrozenOmoVersion + ').')
-    Write-Note  -Text ('It is accepted only because every one of the ' + $anchors.Count + ' cited line anchors resolves')
-    Write-Note  -Text 'in the installed bundle (see frozen_line_anchors_resolved above). CONTRACT.md'
+    Write-Note  -Text ('It is accepted only because the manifests match and all ' + $anchors.Count + ' cited line anchors resolve')
+    Write-Note  -Text 'in the backing bundle (see frozen_line_anchors_resolved above). CONTRACT.md'
     Write-Note  -Text ('section 0.1 forbids citing ' + $installedVersion + ' as the frozen version; it is cited')
     Write-Note  -Text 'here only as an observed package.json value.'
 }
 
-if ($installedVersion -ne '' -and $versionKnown -and $driftLines.Count -eq 0) {
+$check5Ok = ($installedVersion -ne '' -and $versionKnown -and $manifestProblems.Count -eq 0 -and $driftLines.Count -eq 0)
+if ($check5Ok) {
     Write-Verdict 'PASS ' 5 'OmO package version drift'
-    Write-Line -Text ('       the installed bundle still answers to every contract citation (' + $versionBasis + ').')
+    Write-Line -Text ('       the backing bundle still answers to every contract citation (' + $versionBasis + ').')
 } else {
     Write-Verdict 'FAIL ' 5 'OmO package version drift'
-    if ($installedVersion -eq '') {
-        Write-Cause -Text ('no installed oh-my-openagent package.json was readable under ' + $pkgRoot)
-    } elseif (-not $versionKnown) {
-        Write-Cause -Text ('installed version ' + $installedVersion + ' is neither the frozen ' + $FrozenOmoVersion)
-        Write-Cause -Text ('nor a verified line-identical build (' + ($KnownEquivalentOmoVersions -join ',') + ')')
-        # PARENTHESES ARE LOAD-BEARING. Written as
-        #   Write-Cause -Text 'the contract is frozen against ' + $FrozenOmoVersion + ...
-        # PowerShell's command mode splits that into -Text 'the contract is frozen against '
-        # `+` $FrozenOmoVersion `+` '...', and because Write-Cause is a SIMPLE function with
-        # a single declared parameter, the 4 surplus positional arguments land in $args and
-        # are discarded with no error at all. Measured on Windows PowerShell 5.1: the line
-        # printed as "CAUSE the contract is frozen against " -- the frozen version, the
-        # number this whole message exists to name, silently gone.
-        Write-Cause -Text ('the contract is frozen against ' + $FrozenOmoVersion + ', whose line numbers this check')
-        Write-Cause -Text 're-verifies against the bundle actually installed.'
+    if ($pkgPath -eq '') {
+        Write-Cause -Text ('no cached oh-my-openagent package.json with a readable version was found under ' + $pkgRoot)
+    } else {
+        if ($installedVersion -eq '') {
+            Write-Cause -Text ('the selected alias did not resolve a readable backing oh-my-opencode version (' + $backingChoice + ')')
+        } elseif (-not $versionKnown) {
+            Write-Cause -Text ('installed version ' + $installedVersion + ' is neither the frozen ' + $FrozenOmoVersion)
+            Write-Cause -Text ('nor a verified line-identical build (' + ($KnownEquivalentOmoVersions -join ',') + ')')
+            # PARENTHESES ARE LOAD-BEARING. Written as
+            #   Write-Cause -Text 'the contract is frozen against ' + $FrozenOmoVersion + ...
+            # PowerShell's command mode splits that into -Text 'the contract is frozen against '
+            # `+` $FrozenOmoVersion `+` '...', and because Write-Cause is a SIMPLE function with
+            # a single declared parameter, the 4 surplus positional arguments land in $args and
+            # are discarded with no error at all. Measured on Windows PowerShell 5.1: the line
+            # printed as "CAUSE the contract is frozen against " -- the frozen version, the
+            # number this whole message exists to name, silently gone.
+            Write-Cause -Text ('the contract is frozen against ' + $FrozenOmoVersion + ', whose line numbers this check')
+            Write-Cause -Text 're-verifies against the bundle actually installed.'
+        }
+        foreach ($m in $manifestProblems) { Write-Cause -Text $m }
     }
     foreach ($d in $driftLines) { Write-Cause -Text $d }
     Write-Fix   -Text 're-derive the contract citations against the installed version, then update'
