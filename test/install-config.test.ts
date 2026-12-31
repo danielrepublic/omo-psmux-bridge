@@ -10,8 +10,8 @@
 //
 //   * Wrong FILE. `tmux.enabled` is read by
 //       isTmuxIntegrationEnabled(pluginConfig) -> pluginConfig.tmux?.enabled ?? false
-//     (index.js:153084-153085), and pluginConfig is the `[opencode]` block of the
-//     OMO config chain (index.js:99229-99243). It is never a top-level `tmux` key
+//     (index.js:202039-202044), and pluginConfig is the `[opencode]` block of the
+//     OMO config chain (index.js:146153-146167). It is never a top-level `tmux` key
 //     in opencode.jsonc.
 //   * Wrong METHOD. A raw regex answers TRUE for a config whose only match is a
 //     comment:
@@ -21,24 +21,21 @@
 //     this file guards is demonstrably real rather than hypothetical.
 //
 // The resolution rules the installer must mirror, verified against the real
-// 5.1.60 bundle:
-//   96015  resolveHomeDir: env.HOME ?? env.USERPROFILE ?? process.cwd()
-//   96025  detectUserOmoJsonPath: <home>/.omo/omo.jsonc if it exists,
-//          else <home>/.omo/omo.json if it exists, else <home>/.omo/omo.jsonc
-//   96086  resolveOmoConfigPaths is the LOADER and calls detectUserOmoJsonPath.
-//          resolveUserOmoConfigPath (96019) is only the WRITE path, so it
-//          must not be used to model loading.
+// 5.1.207 bundle:
+//   142493  resolveHomeDir: env.HOME ?? env.USERPROFILE ?? process.cwd()
+//   142512  detectUserOmoJsonPath: <home>/.omo/omo.jsonc if it exists,
+//           else <home>/.omo/omo.json if it exists, else <home>/.omo/omo.jsonc
+//   146153  loadOmoOpenCodeConfigChain is the LOADER and calls detectUserOmoJsonPath.
+//           resolveUserOmoConfigPath (142503) is only the WRITE path, so it
+//           must not be used to model loading.
 //
 // The SHIPPED citations are the CURRENT ones, verified against the installed
-// oh-my-openagent@5.1.60 bundle (dist/index.js):
-//   96015-96031   resolveHomeDir / detectUserOmoJsonPath -- the user file rules
-//   96086         resolveOmoConfigPaths, the LOADER (96089 calls
-//                 detectUserOmoJsonPath); resolveUserOmoConfigPath (96019) is
-//                 still only the WRITE path
-//   99229-99243   loadOmoOpenCodeConfigChain -- the config chain
-//   99240-99243   its appendViews block: baseView, the "[opencode]." prefix,
+// oh-my-opencode@5.1.207 backing bundle (dist/index.js):
+//   142493-142519 resolveHomeDir / detectUserOmoJsonPath -- the user file rules
+//   146153-146167 loadOmoOpenCodeConfigChain -- the config chain
+//   146164-146167 its appendViews block: baseView, the "[opencode]." prefix,
 //                 the profile block, and the profile+[opencode] combination
-//   153084-153085 isTmuxIntegrationEnabled: pluginConfig.tmux?.enabled ?? false
+//   202039-202044 isTmuxIntegrationEnabled: pluginConfig.tmux?.enabled ?? false
 //
 // The 5.1.35 spelling of that appendViews block was 26366-26369. In 5.1.40 that
 // range is a model catalogue entry, so a live citation of it names nothing.
@@ -186,7 +183,7 @@ describe("install.ps1 advice names the file OmO actually reads", () => {
 
   test("it states the real resolution rules instead of asserting omo.jsonc", () => {
     expect(install).toContain("omo.jsonc when it exists, else omo.json");
-    expect(install).toContain("index.js:96015-96031");
+    expect(install).toContain("index.js:142493-142519");
     // The merged-layer caveat: a project config can enable tmux while the user
     // file says false, so a FAIL here is not proof about the effective config.
     expect(install).toContain("merges");
@@ -199,7 +196,7 @@ describe("install.ps1 advice names the file OmO actually reads", () => {
     const advice = install
       .split(/\r?\n/)
       .find((line) => line.includes("project layers and a profile block")) ?? "";
-    expect(advice).toContain("99240-99243");
+    expect(advice).toContain("146153-146167");
     expect(install).not.toContain("26366-26369");
     expect(install).not.toContain("index.js:86054,21430");
   });
