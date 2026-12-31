@@ -4,27 +4,29 @@ A `tmux` shim, so that opencode's `oh-my-openagent` (OmO) plugin can open subage
 panes under [psmux](https://github.com/psmux/psmux) instead of real tmux. No WSL,
 no Git Bash, no Cygwin.
 
-Windows protocol smoke tested with **OpenCode v1 1.19.5**, **OmO 5.1.51+
-(verified at 5.1.60)**,
-and **psmux 3.4.0**. See the [auth smoke driver](.omo/evidence/omo5151-windows-auth-smoke-20261029.cjs),
-which exercises the 5.1.51 payload grammar that is still byte-identical at
-5.1.60, and its [5.1.60 report](.omo/evidence/omo5160-windows-auth-report-20261104.json)
-for authenticated and unauthenticated split, placeholder, respawn, real
-OpenCode attach, team attach, close, plugin loading, and doctor checks.
-This is not a full interactive-parity claim. The detailed source contract now
-pins **psmux 3.4.0** (superseding the previous 3.3.8 parity baseline); runtime
-verification still carries an unresolved team-resize observation, so the newer
-runtime smoke does not retire its workarounds.
+Windows protocol smoke tested with **OpenCode v1 1.19.6**, **OmO 5.1.207**,
+and **psmux 3.4.0**. The current host evidence is
+[the 5.1.207 verification summary](https://github.com/danielrepublic/omo-psmux-bridge/blob/v2.0.1/.omo/evidence/omo5207-windows-verification-20261231.md),
+[the auth smoke driver](https://github.com/danielrepublic/omo-psmux-bridge/blob/v2.0.1/.omo/evidence/omo5207-windows-auth-smoke-20261231.cjs),
+and its [24/24 report](https://github.com/danielrepublic/omo-psmux-bridge/blob/v2.0.1/.omo/evidence/omo5207-windows-auth-report-20261231.json);
+the summary records the installed 5/5 doctor, 252-assertion doctor harness,
+and artifact hashes. These cover an authenticated placeholder split, respawn to
+a real OpenCode attach, team `send-keys`, one-use credential-file consumption,
+and sentinel absence from the call log, pane traces and descriptors. This is not
+a full interactive-parity claim. The detailed source contract pins **psmux
+3.4.0** (superseding the previous 3.3.8 parity baseline); runtime verification
+still carries an unresolved team-resize observation, so newer runtime smoke does
+not retire its workarounds.
 
-The figures above stay the historical Windows protocol report: **OpenCode v1
-1.19.5**, **OmO 5.1.60**. The current source contract,
-[CONTRACT.md](CONTRACT.md), is verified against **OmO 5.1.79**, which is the
-version `scripts/contract/pins.json` pins and the doctor reads. Keep installing
-`oh-my-openagent@latest`; the drift check is deliberate, and no number is
-recommended as a pin. A live doctor run under **v1.19.6** passed 5/5 checks and
-11/11 frozen anchors, and an isolated synthetic pane smoke passed 23/23 — host
-observations, not checked-in Windows evidence, and not a full interactive-parity
-claim.
+The earlier [1.19.5/5.1.60 auth smoke](https://github.com/danielrepublic/omo-psmux-bridge/blob/v2.0.1/.omo/evidence/omo5151-windows-auth-smoke-20261029.cjs)
+and [report](https://github.com/danielrepublic/omo-psmux-bridge/blob/v2.0.1/.omo/evidence/omo5160-windows-auth-report-20261104.json) remain the
+historical record for the 5.1.51+ pane payload grammar. The current source
+contract, [CONTRACT.md][contract], is verified against **OmO 5.1.207**, the pin
+in `scripts/contract/pins.json` and the default in the doctor. The
+5.1.206 → 5.1.207 comparison is the "Fourteenth discrepancy" in `CONTRACT.md`
+section 0.1. Keep installing `oh-my-openagent@latest`; the drift check is
+deliberate, and no number is recommended as a pin. Checked-in Windows evidence
+for this pass lives under `.omo/evidence/omo5207-*`.
 
 ---
 
@@ -173,7 +175,7 @@ project shipped is treated as an upgrade source.
 
 ## OmO 5.1.51+ authenticated panes
 
-OmO 5.1.51 and later (verified at 5.1.60) no longer puts
+OmO 5.1.51 and later (verified at 5.1.60 and 5.1.207) no longer puts
 `OPENCODE_SERVER_PASSWORD` in argv. It writes a
 one-use file under `%TEMP%\omo-run-auth-*\` and passes
 `-e OPENCODE_SERVER_PASSWORD_FILE=<path>`; the pane command sources and deletes
@@ -221,7 +223,7 @@ Two limits you should know about:
   but whether the sweep works there has not been re-measured.
 
 The full grammar, with the measured probe runs behind each row, is
-[`CONTRACT.md` §3.10](CONTRACT.md).
+[`CONTRACT.md` §3.10][contract].
 
 ---
 
@@ -263,20 +265,21 @@ the real program when they are not bridging.
 ## When it does not work
 
 Run the doctor. It is **read-only** — it starts nothing, kills nothing, writes
-nothing — and it names which of its four gates is responsible in one screen:
+nothing — and it names which of its five gates is responsible in one screen:
 
 ```
 & "$env:LOCALAPPDATA\omo-psmux-bridge\bin\bridge-doctor.cmd"
 ```
 
-The four gates it checks:
+The five gates it checks:
 
 | Gate | Meaning |
 | --- | --- |
-| **CONFIG** | `tmux.enabled` is not `true`. See [Step 0](#step-0--the-one-setting-people-miss). |
 | **PATH** | the first `tmux` on `PATH` is not this bridge, or the bridge `bin` directory is absent |
-| **PORT** | the opencode server is not answering a health check |
 | **STALE** | a psmux server started **before** the bridge was on `PATH`. Panes inherit the *server's* environment and no client attach can change it. **Restart psmux.** |
+| **PORT** | neither a valid `OPENCODE_PORT` override nor a reachable OpenCode health endpoint. With a valid override, a failed `/global/health` probe warns without failing this gate. |
+| **CONFIG** | `tmux.enabled` is not `true`. See [Step 0](#step-0--the-one-setting-people-miss). |
+| **VERSION** | the cached OmO alias and backing manifests must agree on the pinned or a verified-equivalent version, and the bundle must match all 12 source anchors. This does not prove which plugin OpenCode loaded. |
 
 `STALE` is the one that catches everyone. If you installed the bridge into a
 psmux that was already running, every pane that server opens will keep resolving
@@ -310,7 +313,7 @@ otherwise opencode still believes it should be managing panes.
 Each workaround the bridge performs exists because of a specific psmux defect,
 and each can be dropped when the fix ships **in a release**. The tracked table,
 with the upstream commit for every row, is
-[`CONTRACT.md` §8](CONTRACT.md). It is deliberately not computed by comparing
+[`CONTRACT.md` §8][contract]. It is deliberately not computed by comparing
 version strings: `3.3.9` might contain a given fix or might not, and nothing in
 the string says which.
 
@@ -330,3 +333,5 @@ Live, because their upstream cause is still present at 3.4.0:
 - rule 1f (authenticated team `send-keys` rewritten to the helper)
 - the env-slot/file credential delivery (§7.2) — the credential boundary, kept
   deliberately rather than as a version shim
+
+[contract]: https://github.com/danielrepublic/omo-psmux-bridge/blob/v2.0.1/CONTRACT.md

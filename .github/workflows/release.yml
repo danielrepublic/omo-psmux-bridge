@@ -747,12 +747,13 @@ jobs:
           }
           ```
 
-          If panes still do not appear, run `bin\bridge-doctor.cmd`. It is read-only and
-          reports, in one screen, which of the four gates is responsible: the `tmux` name
-          resolving to something other than this bridge, a psmux server that is not running,
-          `tmux.enabled` being false, or a **stale psmux server** started before the bridge was
-          on PATH (a long-lived psmux server's panes inherit *its* environment, and no client
-          attach will ever add the bridge to it — restart the server).
+          If panes still do not appear, run `bin\bridge-doctor.cmd`. It checks five
+          things without changing settings or starting servers: bridge ownership of
+          `tmux` on PATH, stale psmux server environment, OpenCode port resolution,
+          `tmux.enabled`, and the cached OmO package. With a valid `OPENCODE_PORT`
+          override, a failed health probe warns without failing the PORT gate.
+          VERSION checks matching alias and backing manifests and all 12 source
+          anchors; it does not prove which plugin OpenCode loaded.
 
           ### Install
 
