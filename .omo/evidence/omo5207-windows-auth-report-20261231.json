@@ -1,0 +1,111 @@
+{
+  "tool": "omo5207-windows-auth-smoke-20261231.cjs",
+  "ok": true,
+  "versions": {
+    "opencode": "1.19.6",
+    "omo": "5.1.207",
+    "backing": "5.1.207"
+  },
+  "assertions": [
+    {
+      "name": "candidate-tmux-exe-present",
+      "pass": true
+    },
+    {
+      "name": "opencode-1.19.6",
+      "pass": true
+    },
+    {
+      "name": "omo-5.1.207",
+      "pass": true
+    },
+    {
+      "name": "serve-health-ok",
+      "pass": true
+    },
+    {
+      "name": "session-created",
+      "pass": true
+    },
+    {
+      "name": "session-id-captured",
+      "pass": true
+    },
+    {
+      "name": "session-seeded",
+      "pass": true
+    },
+    {
+      "name": "mux-new-session",
+      "pass": true
+    },
+    {
+      "name": "auth-placeholder-split",
+      "pass": true
+    },
+    {
+      "name": "auth-placeholder-banner",
+      "pass": true
+    },
+    {
+      "name": "auth-placeholder-file-consumed",
+      "pass": true
+    },
+    {
+      "name": "auth-attach-respawn",
+      "pass": true
+    },
+    {
+      "name": "auth-attach-session",
+      "pass": true
+    },
+    {
+      "name": "auth-attach-file-consumed",
+      "pass": true
+    },
+    {
+      "name": "team-split",
+      "pass": true
+    },
+    {
+      "name": "team-send-keys",
+      "pass": true
+    },
+    {
+      "name": "team-attach-session",
+      "pass": true
+    },
+    {
+      "name": "team-auth-file-consumed",
+      "pass": true
+    },
+    {
+      "name": "log-auth-split-classified",
+      "pass": true
+    },
+    {
+      "name": "log-auth-attach-classified",
+      "pass": true
+    },
+    {
+      "name": "log-team-rewrite-recorded",
+      "pass": true
+    },
+    {
+      "name": "sentinel-absent-from-call-log",
+      "pass": true
+    },
+    {
+      "name": "sentinel-absent-from-pane-traces",
+      "pass": true
+    },
+    {
+      "name": "sentinel-absent-from-descriptors",
+      "pass": true
+    }
+  ],
+  "cleanup": {
+    "namespaceKill": "exit=0",
+    "serve": "exit=null signal=SIGTERM"
+  }
+}
